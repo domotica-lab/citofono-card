@@ -73,6 +73,7 @@ entity: camera.citofono
 | `title` | string | — | Text shown in the top-left corner. |
 | `aspect_ratio` | string/number | `16:9` | Video area ratio, e.g. `4:3`, `1.5`, or `auto` to fill the parent height. |
 | `fit` | `cover`/`contain` | `cover` | How the video fills the area. |
+| `controls` | `overlay`/`below` | `overlay` | Buttons over the bottom of the video, or in a row under it. |
 | `muted` | boolean | `true` | Start with audio off. Browsers may force mute until the first tap. |
 | `talk` | boolean | `true` | Show the Talk button. |
 | `audio_button` | boolean | `true` | Show the audio on/off button. When `false`, tapping the video unmutes it. |
@@ -94,15 +95,17 @@ A button can be just an entity id (`- light.ingresso`) or an object:
 | `icon` | string | entity icon | Icon, e.g. `mdi:door`. |
 | `active_icon` | string | `icon` | Icon while the entity is active. |
 | `position` | `left`/`right` | `left` | Side of the Talk button. |
+| `appearance` | string | `default` | Colour preset: `default`, `primary`, `success`, `warning`, `alert`. |
+| `success_status` | string | — | Message shown for a few seconds after the action is sent. |
 | `tap_action` | action | see below | A standard Home Assistant [action](https://www.home-assistant.io/dashboards/actions/). |
 | `confirm` | boolean/string | `false` | Require a second tap within `confirm_timeout`. A string replaces the prompt text. |
 | `active_states` | list | `on, open, opening, unlocked, unlocking, playing, home, active` | States that highlight the button. |
 | `disabled_states` | list | `[]` | States that disable the button (e.g. `[opening, closing]`). |
 | `disabled` | boolean | `false` | Always disabled. |
-| `color` / `active_color` | string | white | Icon color, normal / active. |
-| `background` / `active_background` | string | dark / amber | Button background, normal / active. |
+| `color` / `active_color` | string | white | Icon color, normal / active. Overrides `appearance`. |
+| `background` / `active_background` | string | dark / amber | Button background, normal / active. Overrides `appearance`. |
 
-Buttons are always disabled when their entity is `unavailable`, `unknown` or missing.
+Buttons are always disabled when their entity is `unavailable`, `unknown` or missing. Buttons without `entity` (only `tap_action`) are always enabled.
 
 The default `tap_action` depends on the entity domain:
 - `button.press` for `button`, `input_button.press` for `input_button`.
@@ -157,7 +160,9 @@ buttons:
 
 ### Bubble Card pop-up
 
-See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Card](https://github.com/Clooos/Bubble-Card) pop-up (`#citofono`) with the intercom, a light, a door lock and a gate. The gate is disabled while it moves.
+See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Card](https://github.com/Clooos/Bubble-Card) pop-up (`#citofono`).
+- The intercom has its buttons under the video (`controls: below`).
+- It has two door relays with `success_status`, PTZ left/right scripts and a gate that is disabled while it moves.
 
 ## Troubleshooting
 

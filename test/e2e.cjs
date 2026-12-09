@@ -259,6 +259,43 @@ test('watchdog reconnects (and re-signs) when no video arrives', async page => {
     assert.ok(signed.every(p => p === '/api/webrtc/ws?entity=camera.citofono'));
 });
 
+test('success_status, appearance and buttons without entity', async page => {
+    await mountCard(page, {
+        entity: 'camera.citofono',
+        talk: false,
+        buttons: [{
+            name: 'Cancelletto',
+            icon: 'mdi:door-open',
+            appearance: 'warning',
+            success_status: 'Apertura cancelletto…',
+            tap_action: {action: 'perform-action', perform_action: 'switch.toggle', target: {entity_id: 'switch.cancelletto'}},
+        }],
+    });
+    const b = page.locator(btn(page, 0));
+    assert.equal(await b.evaluate(el => el.disabled), false, 'no entity → always enabled');
+    assert.equal(await b.evaluate(el => el.style.getPropertyValue('--btn-background')), '#f5b640');
+    assert.equal(await page.locator('citofono-card >> .talk').isHidden(), true, 'talk: false hides Talk');
+    await b.click();
+    assert.equal(await page.locator('citofono-card >> .status').textContent(), 'Apertura cancelletto…');
+    assert.equal(await page.evaluate(() => window.__actions.length), 1);
+});
+
+test('controls: below puts the buttons under the video', async page => {
+    await page.setViewportSize({width: 600, height: 800});
+    await mountCard(page, {entity: 'camera.citofono', controls: 'below', fit: 'contain', buttons: ['light.ingresso']});
+    const box = await page.evaluate(() => {
+        const r = s => window.card.shadowRoot.querySelector(s).getBoundingClientRect();
+        return {stageBottom: r('.stage').bottom, controlsTop: r('.controls').top};
+    });
+    assert.ok(box.controlsTop >= box.stageBottom - 1, JSON.stringify(box));
+    await mountCard(page, {entity: 'camera.citofono', buttons: ['light.ingresso']});
+    const overlay = await page.evaluate(() => {
+        const r = s => window.card.shadowRoot.querySelector(s).getBoundingClientRect();
+        return {stageBottom: r('.stage').bottom, controlsBottom: r('.controls').bottom};
+    });
+    assert.ok(Math.abs(overlay.controlsBottom - overlay.stageBottom) < 1, JSON.stringify(overlay));
+});
+
 test('texts can be overridden with text:', async page => {
     await mountCard(page, {entity: 'camera.citofono', text: {talk: 'Rispondi'}, sub_entity: 'camera.citofono_sub', main_label: 'HD'});
     assert.equal(await page.locator('citofono-card >> .talk').getAttribute('aria-label'), 'Rispondi');
@@ -268,7 +305,8 @@ test('texts can be overridden with text:', async page => {
 test('invalid configuration is rejected', async page => {
     const errors = await page.evaluate(() => {
         const card = document.createElement('citofono-card');
-        const bad = [{}, {entity: 'light.x'}, {entity: 'camera.x', buttons: [{}]}, {entity: 'camera.x', watchdog: -1}];
+        const bad = [{}, {entity: 'light.x'}, {entity: 'camera.x', buttons: [{}]}, {entity: 'camera.x', watchdog: -1},
+            {entity: 'camera.x', controls: 'top'}, {entity: 'camera.x', buttons: [{entity: 'light.x', appearance: 'pink'}]}];
         return bad.map(c => {
             try { card.setConfig(c); return null; } catch (e) { return e.message; }
         });

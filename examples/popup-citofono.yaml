@@ -1,42 +1,56 @@
-# Bubble Card pop-up with the intercom.
-# Open it with a link/navigation to #citofono (for example from a doorbell
-# notification or a button elsewhere on the dashboard).
+# Bubble Card pop-up with the intercom (Bubble Card 3.x syntax).
+# Open it by navigating to #citofono, e.g. from a doorbell notification.
 # Replace the entity ids with your own.
-type: vertical-stack
+type: custom:bubble-card
+card_type: pop-up
+hash: "#citofono"
+name: Citofono
+icon: mdi:doorbell-video
 cards:
-  - type: custom:bubble-card
-    card_type: pop-up
-    hash: "#citofono"
-    name: Citofono
-    icon: mdi:doorbell-video
   - type: custom:citofono-card
-    entity: camera.citofono
+    entity: camera.citofono_main
     sub_entity: camera.citofono_sub
-    title: Ingresso
-    aspect_ratio: "16:9"
-    muted: false
+    fit: contain
+    controls: below
+    grid_options:
+      columns: full
+      rows: auto
     buttons:
-      - entity: light.luce_ingresso
-        icon: mdi:lightbulb-outline
-        active_icon: mdi:lightbulb-on
-      - entity: lock.portone
-        icon: mdi:door-closed-lock
-        active_icon: mdi:door-open
+      - name: Cancelletto
+        icon: mdi:door-open
+        appearance: warning
+        success_status: Apertura cancelletto…
         confirm: true
-        position: right
         tap_action:
           action: perform-action
-          perform_action: lock.open
+          perform_action: switch.turn_on
           target:
-            entity_id: lock.portone
-      - entity: cover.cancello
+            entity_id: switch.cancelletto
+      - name: Cancello
+        entity: cover.cancello
         icon: mdi:gate
         active_icon: mdi:gate-open
-        confirm: Aprire il cancello?
+        appearance: warning
         disabled_states: [opening, closing]
-        position: right
+        confirm: Aprire il cancello?
         tap_action:
           action: perform-action
           perform_action: cover.open_cover
           target:
             entity_id: cover.cancello
+      - name: Gira a sinistra
+        icon: mdi:chevron-left
+        position: right
+        tap_action:
+          action: perform-action
+          perform_action: script.turn_on
+          target:
+            entity_id: script.camera_pan_left
+      - name: Gira a destra
+        icon: mdi:chevron-right
+        position: right
+        tap_action:
+          action: perform-action
+          perform_action: script.turn_on
+          target:
+            entity_id: script.camera_pan_right

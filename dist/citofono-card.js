@@ -104,7 +104,7 @@ const VideoRTC = await loadVideoRTC();
 
 const STRING_KEYS = [
     'entity', 'url', 'sub_entity', 'sub_url', 'server', 'mode', 'media', 'poster_entity',
-    'title', 'main_label', 'sub_label', 'fit', 'language',
+    'title', 'main_label', 'sub_label', 'fit', 'language', 'controls',
 ];
 const BOOL_KEYS = ['talk', 'muted', 'audio_button', 'fullscreen_button'];
 const CAMERA_RE = /^camera\.[a-z0-9_]+$/;
@@ -132,6 +132,7 @@ function normalizeConfig(input) {
         if (config[key] && !CAMERA_RE.test(config[key])) throw new Error(`${key} must be a camera entity.`);
     }
     if (config.fit && !['cover', 'contain'].includes(config.fit)) throw new Error('fit must be cover or contain.');
+    if (config.controls && !['overlay', 'below'].includes(config.controls)) throw new Error('controls must be overlay or below.');
 
     if (config.aspect_ratio !== undefined) {
         const ar = parseAspectRatio(config.aspect_ratio);
@@ -169,6 +170,7 @@ function normalizeConfig(input) {
     config.mode = config.mode || DEFAULT_MODE;
     config.media = config.media || DEFAULT_MEDIA;
     config.fit = config.fit || 'cover';
+    config.controls = config.controls || 'overlay';
     return config;
 }
 
@@ -189,10 +191,13 @@ function normalizeButton(input, index) {
     if (!isObject(button)) throw new Error(`${where} must be an entity id or an object.`);
     const out = {...button};
 
-    for (const key of ['entity', 'name', 'icon', 'active_icon', 'color', 'active_color', 'background', 'active_background']) {
+    for (const key of ['entity', 'name', 'icon', 'active_icon', 'color', 'active_color', 'background', 'active_background', 'success_status', 'appearance']) {
         if (out[key] !== undefined && typeof out[key] !== 'string') throw new Error(`${where}.${key} must be a string.`);
     }
     if (out.entity && !ENTITY_RE.test(out.entity)) throw new Error(`${where}.entity must be an entity id.`);
+    if (out.appearance !== undefined && !APPEARANCES[out.appearance]) {
+        throw new Error(`${where}.appearance must be one of ${Object.keys(APPEARANCES).join(', ')}.`);
+    }
     if (out.position !== undefined && !['left', 'right'].includes(out.position)) {
         throw new Error(`${where}.position must be left or right.`);
     }
@@ -213,8 +218,20 @@ function normalizeButton(input, index) {
     out.tap_action = out.tap_action ? {...out.tap_action} : defaultTapAction(out.entity);
     out.active_states = out.active_states || DEFAULT_ACTIVE_STATES;
     out.disabled_states = out.disabled_states || [];
+    const preset = APPEARANCES[out.appearance] || {};
+    out.color = out.color || preset.color;
+    out.background = out.background || preset.background;
     return out;
 }
+
+// Ready-made colour sets for action buttons.
+const APPEARANCES = {
+    default: {},
+    primary: {color: '#ffffff', background: '#1f6feb'},
+    success: {color: '#ffffff', background: '#159447'},
+    warning: {color: '#07111f', background: '#f5b640'},
+    alert: {color: '#ffffff', background: '#b4552f'},
+};
 
 const PRESS_SERVICES = {
     button: 'button.press',
@@ -245,9 +262,12 @@ const TEMPLATE = `
         background: #000;
         overflow: hidden;
     }
-    .stage.fill { aspect-ratio: auto; height: 100%; min-height: 240px; }
-    .stage:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; }
-    .stage:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; }
+    .frame { position: relative; display: flex; flex-direction: column; height: 100%; }
+    .frame.fill .stage { aspect-ratio: auto; flex: 1; min-height: 240px; }
+    .frame:fullscreen { width: 100vw; height: 100vh; background: #000; }
+    .frame:-webkit-full-screen { width: 100vw; height: 100vh; background: #000; }
+    .frame:fullscreen .stage { aspect-ratio: auto; flex: 1; }
+    .frame:-webkit-full-screen .stage { aspect-ratio: auto; flex: 1; }
     video {
         position: absolute; inset: 0;
         display: block; width: 100%; height: 100%;
@@ -288,6 +308,9 @@ const TEMPLATE = `
         display: flex; justify-content: center; align-items: center;
         gap: var(--citofono-gap, 14px); padding: 12px; flex-wrap: wrap;
     }
+    .frame.below .controls { position: static; }
+    .frame.below .shade { background: linear-gradient(to bottom, rgba(0,0,0,.45), transparent 22%); }
+    .controls:not(:has(.action:not([hidden]))) { display: none; }
     .group { display: contents; }
     .action {
         --fg: var(--btn-color, #fff);
@@ -322,6 +345,7 @@ const TEMPLATE = `
     ha-card { container-type: inline-size; }
 </style>
 <ha-card>
+  <div class="frame">
     <div class="stage">
         <div class="shade"></div>
         <div class="top">
@@ -335,12 +359,13 @@ const TEMPLATE = `
                 <button class="tool fullscreen" type="button" hidden><ha-icon></ha-icon></button>
             </div>
         </div>
-        <div class="controls" role="group">
-            <div class="group left"></div>
-            <button class="action talk" type="button" hidden><ha-icon></ha-icon></button>
-            <div class="group right"></div>
-        </div>
     </div>
+    <div class="controls" role="group">
+        <div class="group left"></div>
+        <button class="action talk" type="button" hidden><ha-icon></ha-icon></button>
+        <div class="group right"></div>
+    </div>
+  </div>
 </ha-card>`;
 
 /* ------------------------------------------------------------------------ */
@@ -785,7 +810,7 @@ function defineCard(Base) {
         }
 
         toggleFullscreen() {
-            const stage = this.$('.stage');
+            const stage = this.$('.frame');
             if (this.fullscreenElement()) {
                 (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
                 return;
@@ -846,8 +871,10 @@ function defineCard(Base) {
 
         render() {
             if (!this.shadowRoot || !this.config) return;
+            const frame = this.$('.frame');
+            frame.classList.toggle('fill', this.config.aspect_ratio === 'auto');
+            frame.classList.toggle('below', this.config.controls === 'below');
             const stage = this.$('.stage');
-            stage.classList.toggle('fill', this.config.aspect_ratio === 'auto');
             stage.style.setProperty('--citofono-aspect-ratio', this.config.aspect_ratio);
             stage.style.setProperty('--citofono-fit', this.config.fit);
             this.$('.title').textContent = this.config.title || '';
@@ -949,6 +976,7 @@ function defineCard(Base) {
             this.cooldowns.set(cfg.id, setTimeout(() => this.cooldowns.delete(cfg.id), ACTION_COOLDOWN_MS));
             this.updateButtons();
             this.fireAction(cfg);
+            if (cfg.success_status) this.setStatus(cfg.success_status, STATUS_HOLD_MS);
         }
 
         fireAction(cfg) {
