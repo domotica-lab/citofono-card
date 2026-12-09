@@ -83,7 +83,7 @@ entity: camera.citofono
 | `aspect_ratio` | string/number | `16:9` | Video area ratio, e.g. `4:3`, `1.5`, or `auto` to fill the parent height. |
 | `fit` | `cover`/`contain` | `cover` | How the video fills the area. |
 | `controls` | `overlay`/`below` | `overlay` | Buttons over the bottom of the video, or in a row under it. |
-| `muted` | boolean | `false` | Start with audio off. If the browser blocks sound, the video starts muted and a tap on it turns the sound on. |
+| `muted` | boolean | `false` | Start with audio off. If the browser or the app blocks sound at start, it turns on at your first tap anywhere on the page. |
 | `talk` | boolean | `true` | Show the Talk button. |
 | `audio_button` | boolean | `false` | Show an audio on/off button in the top-right corner. Without it, tapping the video turns the sound on. |
 | `fullscreen_button` | boolean | `true` | Show the full screen button in the bottom-right corner of the video (hidden where full screen is not supported). |

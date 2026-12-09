@@ -363,6 +363,65 @@ test('visual editor edits the buttons list', async page => {
     assert.equal(await page.evaluate(() => window.card.shadowRoot.querySelectorAll('.left .action').length), 1);
 });
 
+test('streams only while visible (closed pop-up does not connect)', async page => {
+    await page.waitForFunction(() => window.__loaded === true);
+    await page.evaluate(() => {
+        document.querySelectorAll('citofono-card, .popup').forEach(el => el.remove());
+        window.__signed.length = 0;
+        window.__ws.length = 0;
+        const popup = document.createElement('div');
+        popup.className = 'popup';
+        popup.style.display = 'none';
+        const card = document.createElement('citofono-card');
+        card.setConfig({entity: 'camera.citofono'});
+        card.hass = window.makeHass({});
+        card.DISCONNECT_TIMEOUT = 300;
+        popup.appendChild(card);
+        document.body.appendChild(popup);
+        window.card = card;
+    });
+    await page.waitForTimeout(800);
+    assert.equal(await page.evaluate(() => window.__signed.length), 0, 'hidden card must not connect');
+    await page.evaluate(() => { document.querySelector('.popup').style.display = 'block'; });
+    await page.waitForFunction(() => window.__ws.length === 1);
+    // Close the pop-up: the stream stops after DISCONNECT_TIMEOUT.
+    await page.evaluate(() => { document.querySelector('.popup').style.display = 'none'; });
+    await page.waitForFunction(() => window.__ws[0].readyState === 3 && !window.card.ws && !window.card.pc);
+    // Reopen: connects again.
+    await page.evaluate(() => { document.querySelector('.popup').style.display = 'block'; });
+    await page.waitForFunction(() => window.__ws.length === 2);
+    await page.evaluate(() => document.querySelector('.popup').remove());
+});
+
+test('sound: forced mute is lifted at the first tap, audio button follows the real state', async page => {
+    await mountCard(page, {entity: 'camera.citofono', audio_button: true, buttons: ['light.ingresso']});
+    const state = () => page.evaluate(() => ({
+        muted: window.card.video.muted,
+        icon: window.card.shadowRoot.querySelector('.audio ha-icon').getAttribute('icon'),
+    }));
+    await page.waitForFunction(() => window.card.inView === true);
+    await page.waitForTimeout(100);
+    // Simulate the browser muting autoplay.
+    await page.evaluate(() => { window.card.video.muted = true; window.card.armUnmuteOnGesture(); });
+    await page.waitForTimeout(50);
+    assert.deepEqual(await state(), {muted: true, icon: 'mdi:volume-off'}, 'icon shows the forced mute');
+    await page.mouse.click(5, 5); // any tap on the page
+    assert.deepEqual(await state(), {muted: false, icon: 'mdi:volume-high'});
+    // The audio button still toggles normally.
+    await page.locator('citofono-card >> .audio').click();
+    assert.deepEqual(await state(), {muted: true, icon: 'mdi:volume-off'});
+    await page.mouse.click(5, 5); // user chose mute: a tap must not unmute
+    assert.equal((await state()).muted, true);
+    await page.locator('citofono-card >> .audio').click();
+    assert.equal((await state()).muted, false);
+});
+
+test('muted: true starts muted and stays muted', async page => {
+    await mountCard(page, {entity: 'camera.citofono', muted: true});
+    await page.mouse.click(5, 5);
+    assert.equal(await page.evaluate(() => window.card.video.muted), true);
+});
+
 test('texts can be overridden with text:', async page => {
     await mountCard(page, {entity: 'camera.citofono', text: {talk: 'Rispondi'}, sub_entity: 'camera.citofono_sub', main_label: 'HD'});
     assert.equal(await page.locator('citofono-card >> .talk').getAttribute('aria-label'), 'Rispondi');

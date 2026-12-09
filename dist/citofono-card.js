@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -404,7 +404,13 @@ function defineCard(Base) {
             this.confirmTimers = new Map();
             this.cooldowns = new Map();
             this.buttonEls = new Map();
+            // VideoRTC's own visibility observer is replaced by ours (see observeVisibility).
             this.visibilityThreshold = 0;
+            this.inView = !('IntersectionObserver' in window);
+            this.observer = null;
+            this.hideTID = 0;
+            this.soundWanted = true;
+            this.gestureArmed = false;
             this.onFullscreenChange = () => this.updateTools();
         }
 
@@ -426,6 +432,7 @@ function defineCard(Base) {
                 .some(k => prev[k] !== config[k]);
             this.config = config;
             this.texts = null;
+            if (!prev || prev.muted !== config.muted) this.soundWanted = !config.muted;
             if (sourceChanged) {
                 this.variant = this.hasSub() && storageGet(this.variantKey()) === 'sub' ? 'sub' : 'main';
                 if (this.talking) this.setTalking(false);
@@ -516,7 +523,7 @@ function defineCard(Base) {
             super.oninit();
             const video = this.video;
             video.controls = false;
-            video.muted = this.config ? this.config.muted : true;
+            video.muted = true; // turned on by applySound() once playback may have sound
             video.playsInline = true;
 
             const root = this.attachShadow({mode: 'open'});
@@ -525,6 +532,7 @@ function defineCard(Base) {
             this.$('.stage').prepend(video);
 
             video.addEventListener('playing', () => this.onPlaying());
+            video.addEventListener('volumechange', () => this.updateTools());
             this.trackFrames();
 
             this.$('.talk').addEventListener('click', () => this.toggleTalk());
@@ -532,7 +540,7 @@ function defineCard(Base) {
             this.$('.fullscreen').addEventListener('click', () => this.toggleFullscreen());
             this.$('.stream').addEventListener('click', () => this.toggleVariant());
             this.$('.stage').addEventListener('click', ev => {
-                if (ev.target === this.video && this.video.muted && this.config?.audio_button === false) this.toggleAudio();
+                if (ev.target === this.video && this.video.muted) this.toggleAudio();
             });
             document.addEventListener('fullscreenchange', this.onFullscreenChange);
             document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
@@ -557,7 +565,47 @@ function defineCard(Base) {
         connectedCallback() {
             this.lastProgress = Date.now();
             super.connectedCallback();
+            this.observeVisibility();
             this.startWatchdog();
+        }
+
+        /**
+         * Stream only while the card is on screen. A Bubble Card pop-up keeps its
+         * cards in the page while closed: starting there would waste bandwidth and,
+         * with no user gesture yet, the browser would force the audio to mute.
+         */
+        observeVisibility() {
+            if (this.observer || !('IntersectionObserver' in window)) return;
+            this.inView = false;
+            this.observer = new IntersectionObserver(entries => {
+                const visible = entries[entries.length - 1].isIntersecting;
+                if (visible === this.inView) return;
+                this.inView = visible;
+                if (visible) {
+                    clearTimeout(this.hideTID);
+                    this.hideTID = 0;
+                    this.lastProgress = Date.now();
+                    this.onconnect();
+                    this.applySound();
+                } else if (!this.hideTID) {
+                    this.hideTID = setTimeout(() => {
+                        this.hideTID = 0;
+                        if (this.inView) return;
+                        if (this.talking) this.setTalking(false);
+                        this.clearTimers();
+                        this.ondisconnect();
+                        this.setStatus('');
+                    }, this.DISCONNECT_TIMEOUT || 5000);
+                }
+            });
+            this.observer.observe(this);
+        }
+
+        unobserveVisibility() {
+            this.observer?.disconnect();
+            this.observer = null;
+            clearTimeout(this.hideTID);
+            this.hideTID = 0;
         }
 
         disconnectedCallback() {
@@ -572,12 +620,13 @@ function defineCard(Base) {
                 this.signing = false;
             }
             this.stopWatchdog();
+            this.unobserveVisibility();
             super.disconnectedCallback();
         }
 
         onconnect() {
             if (!this.config || !this._hass || !this.video) return false;
-            if (!this.isConnected || document.hidden) return false;
+            if (!this.isConnected || document.hidden || !this.inView) return false;
             if (this.ws || this.pc || this.signing) return false;
 
             const params = this.streamParams();
@@ -668,6 +717,73 @@ function defineCard(Base) {
             this.talkBusy = false;
             this.setStatus(this.talking ? this.t('talking') : '');
             this.updateTalk();
+            this.applySound();
+        }
+
+        /* ---------- Sound ---------- */
+
+        /** Make the video's mute state follow what the user wants. */
+        applySound() {
+            const video = this.video;
+            if (!video) return;
+            if (!this.soundWanted && !this.talking) {
+                video.muted = true;
+            } else if (video.muted) {
+                if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+                    this.armUnmuteOnGesture(); // the browser would refuse sound now
+                } else {
+                    video.muted = false;
+                    const p = video.play();
+                    if (p && p.catch) {
+                        p.catch(err => {
+                            if (err?.name !== 'NotAllowedError') return;
+                            video.muted = true;
+                            video.play().catch(() => {});
+                            this.armUnmuteOnGesture();
+                        });
+                    }
+                }
+            }
+            this.updateTools();
+        }
+
+        /**
+         * Browsers (and the Home Assistant mobile apps) allow sound only from
+         * inside a tap. Try at every tap until the browser accepts it.
+         */
+        armUnmuteOnGesture() {
+            if (this.gestureArmed) return;
+            this.gestureArmed = true;
+            const types = ['pointerdown', 'touchend', 'click', 'keydown'];
+            const stop = () => {
+                this.gestureArmed = false;
+                types.forEach(t => document.removeEventListener(t, handler, true));
+            };
+            const handler = ev => {
+                // The audio button handles its own tap.
+                if (ev.composedPath?.().includes(this.shadowRoot?.querySelector('.audio'))) return;
+                const video = this.video;
+                if (!video || !video.muted || !(this.soundWanted || this.talking)) {
+                    stop();
+                    return;
+                }
+                video.muted = false;
+                const p = video.play();
+                if (p && p.then) {
+                    p.then(stop, err => {
+                        if (err?.name === 'NotAllowedError') {
+                            video.muted = true; // not accepted from this event: wait for the next one
+                            video.play().catch(() => {});
+                        } else {
+                            stop();
+                        }
+                    });
+                } else {
+                    stop();
+                }
+                this.updateTools();
+            };
+            types.forEach(t => document.addEventListener(t, handler, true));
         }
 
         markProgress() {
@@ -688,7 +804,7 @@ function defineCard(Base) {
         }
 
         checkWatchdog() {
-            if (!this.config?.watchdog || !this._hass || !this.isConnected || document.hidden) return;
+            if (!this.config?.watchdog || !this._hass || !this.isConnected || document.hidden || !this.inView) return;
             if (!this.lastProgress) return;
             if (Date.now() - this.lastProgress < this.config.watchdog * 1000) return;
             console.info(`[${CARD_TYPE}] watchdog: no video for ${this.config.watchdog}s, reconnecting`);
@@ -792,6 +908,7 @@ function defineCard(Base) {
 
         toggleAudio() {
             this.video.muted = !this.video.muted;
+            this.soundWanted = !this.video.muted;
             if (!this.video.muted) this.play();
             this.updateTools();
         }
@@ -870,7 +987,7 @@ function defineCard(Base) {
             stage.style.setProperty('--citofono-fit', this.config.fit);
             this.$('.title').textContent = this.config.title || '';
             this.$('.controls').setAttribute('aria-label', this.config.title || 'Intercom');
-            if (this.video) this.video.muted = this.talking ? false : this.config.muted;
+            if (this.video) this.applySound();
             this.renderButtons();
             this.updateTalk();
             this.updateTools();

@@ -4,6 +4,12 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.1.1
+
+- **Sound on at start**: when the browser or the Home Assistant app blocks sound at start, the card now turns it on at your first tap anywhere on the page (before, it stayed muted until you pressed the audio button). The audio button always shows the real state.
+- The stream starts only when the card is on screen (e.g. when a pop-up opens) and stops 5 seconds after it is hidden, saving bandwidth.
+- Tapping the video turns the sound on also when the audio button is shown.
+
 ## 1.1.0
 
 - **Visual editor**: everything can be configured from the dashboard UI, buttons included. You can add, remove and reorder buttons and pick their entity, icon, colour, side, confirm, message and tap action. Advanced settings, go2rtc and custom texts are in collapsible sections.
