@@ -4,9 +4,14 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
-## 1.0.1
+## 1.1.0
 
-- README: real screenshot of the card (demo scene, no real camera).
+- **Visual editor**: everything can be configured from the dashboard UI, buttons included. You can add, remove and reorder buttons and pick their entity, icon, colour, side, confirm, message and tap action. Advanced settings, go2rtc and custom texts are in collapsible sections.
+- Error messages on the card no longer show internal stream URLs; details go to the browser console.
+- A button just added in the editor (no entity and no action yet) is skipped instead of breaking the card.
+- README: screenshots of the card (demo scene, no real camera) and of the editor.
+- Full screen button moved to the bottom-right corner of the video.
+- The audio on/off button is now off by default (`audio_button: true` to show it); audio starts on (`muted: false`) and a tap on the video turns it on if the browser blocked it.
 
 ## 1.0.0
 

@@ -17,9 +17,10 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 - **20 s watchdog.** If no video frame arrives for 20 seconds (configurable), the card signs a fresh path and reconnects.
 - **Main/Sub switch** (`sub_entity` or `sub_url`). Each browser remembers the choice.
 - **Talk** button: two-way audio over WebRTC with the browser microphone. Requires HTTPS.
-- **Audio on/off** and **full screen** buttons.
+- **Full screen** button, and an optional audio on/off button.
 - Action buttons that are **active** or **disabled** depending on entity state, with an optional **double-tap confirm** that sends exactly one action.
 - English and Italian built in. Every text can be changed with `text:`.
+- **Visual editor**: configure everything from the dashboard, buttons included. No YAML needed.
 - One JavaScript file with no build step and no bundled dependencies.
 
 ## Requirements
@@ -43,13 +44,21 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 1. Download `citofono-card.js` from the [latest release](https://github.com/domotica-lab/citofono-card/releases/latest).
 2. Copy it to `config/www/citofono-card.js`.
 3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
-   - URL: `/local/citofono-card.js?v=1.0.0` (change `v` on every update to refresh caches)
+   - URL: `/local/citofono-card.js?v=1.1.0` (change `v` on every update to refresh caches)
    - Type: **JavaScript module**
 4. Reload the browser.
 
 ## Configuration
 
-Minimal:
+### Visual editor
+
+Add the card from **Edit dashboard → Add card → Citofono Card**. Every option, including the buttons, can be set there: add, reorder and remove buttons, then pick the entity, icon, colour, side, confirm, message and tap action. Advanced settings, go2rtc options and custom texts are in collapsible sections.
+
+<img src="https://raw.githubusercontent.com/domotica-lab/citofono-card/main/images/editor.png" alt="Citofono Card visual editor" width="400">
+
+### YAML
+
+Everything in the editor can also be written in YAML. Minimal:
 
 ```yaml
 type: custom:citofono-card
@@ -74,10 +83,10 @@ entity: camera.citofono
 | `aspect_ratio` | string/number | `16:9` | Video area ratio, e.g. `4:3`, `1.5`, or `auto` to fill the parent height. |
 | `fit` | `cover`/`contain` | `cover` | How the video fills the area. |
 | `controls` | `overlay`/`below` | `overlay` | Buttons over the bottom of the video, or in a row under it. |
-| `muted` | boolean | `true` | Start with audio off. Browsers may force mute until the first tap. |
+| `muted` | boolean | `false` | Start with audio off. If the browser blocks sound, the video starts muted and a tap on it turns the sound on. |
 | `talk` | boolean | `true` | Show the Talk button. |
-| `audio_button` | boolean | `true` | Show the audio on/off button. When `false`, tapping the video unmutes it. |
-| `fullscreen_button` | boolean | `true` | Show the full screen button (hidden where full screen is not supported). |
+| `audio_button` | boolean | `false` | Show an audio on/off button in the top-right corner. Without it, tapping the video turns the sound on. |
+| `fullscreen_button` | boolean | `true` | Show the full screen button in the bottom-right corner of the video (hidden where full screen is not supported). |
 | `watchdog` | number | `20` | Seconds without frames before reconnecting. `0` disables it, and the minimum is `5`. |
 | `confirm_timeout` | number | `3` | Seconds a button waits for the confirming second tap. |
 | `language` | string | HA language | Built-in texts: `en` or `it`. |
@@ -203,7 +212,7 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 - Riproduce il video tramite l'integrazione **WebRTC Camera** (AlexxIT), con ripiego automatico WebRTC → MSE → HLS → MJPEG.
 - Firma correttamente la richiesta: il percorso firmato contiene `entity=`, `url=` e `server=`, quindi Home Assistant non rifiuta il WebSocket.
 - Il **watchdog** riconnette da solo se per 20 secondi non arrivano fotogrammi.
-- Ha i pulsanti audio on/off e schermo intero.
+- Ha il pulsante schermo intero in basso a destra; il pulsante audio è facoltativo.
 - I testi sono in italiano automaticamente se Home Assistant è in italiano, e si possono cambiare con `text:`.
 
 ### Requisiti
@@ -213,10 +222,12 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 
 ### Installazione
 - **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/domotica-lab/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
-- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.0.0` di tipo *Modulo JavaScript*.
+- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.1.0` di tipo *Modulo JavaScript*.
 
 ### Configurazione
-Tutte le opzioni sono nelle tabelle in inglese qui sopra. Un esempio completo con pop-up Bubble Card è in [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml).
+Tutto si configura dalla **vista grafica**, pulsanti compresi: **Modifica dashboard → Aggiungi scheda → Citofono Card**. Puoi aggiungere, ordinare ed eliminare i pulsanti, e scegliere entità, icona, colore, lato, conferma, messaggio e azione. Le opzioni avanzate, go2rtc e i testi sono in sezioni richiudibili.
+
+Se preferisci lo YAML, tutte le opzioni sono nelle tabelle in inglese qui sopra. Un esempio completo con pop-up Bubble Card è in [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml).
 
 ```yaml
 type: custom:citofono-card

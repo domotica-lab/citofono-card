@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -161,11 +161,14 @@ function normalizeConfig(input) {
     }
 
     if (config.buttons !== undefined && !Array.isArray(config.buttons)) throw new Error('buttons must be a list.');
-    config.buttons = (config.buttons || []).map(normalizeButton);
+    config.buttons = (config.buttons || [])
+        // A button just added in the visual editor has nothing yet: skip it.
+        .filter(b => !(isObject(b) && !b.entity && !b.tap_action))
+        .map(normalizeButton);
 
     config.talk = config.talk !== false;
-    config.muted = config.muted !== false;
-    config.audio_button = config.audio_button !== false;
+    config.muted = config.muted === true;
+    config.audio_button = config.audio_button === true;
     config.fullscreen_button = config.fullscreen_button !== false;
     config.mode = config.mode || DEFAULT_MODE;
     config.media = config.media || DEFAULT_MEDIA;
@@ -211,7 +214,6 @@ function normalizeButton(input, index) {
         }
     }
     if (out.disabled !== undefined && typeof out.disabled !== 'boolean') throw new Error(`${where}.disabled must be true or false.`);
-    if (!out.tap_action && !out.entity) throw new Error(`${where} needs an entity or a tap_action.`);
 
     out.id = `b${index}`;
     out.position = out.position || 'left';
@@ -294,6 +296,8 @@ const TEMPLATE = `
     }
     .status:empty { display: none; }
     .tools { display: flex; gap: 6px; }
+    .fullscreen { position: absolute; right: 12px; bottom: 12px; z-index: 1; }
+    .frame:not(.below) .fullscreen { bottom: calc(var(--citofono-button-size, 60px) + 36px); }
     .tool {
         display: inline-flex; align-items: center; justify-content: center; gap: 6px;
         min-width: 40px; height: 40px; padding: 0 10px;
@@ -348,6 +352,7 @@ const TEMPLATE = `
   <div class="frame">
     <div class="stage">
         <div class="shade"></div>
+        <button class="tool fullscreen" type="button" hidden><ha-icon></ha-icon></button>
         <div class="top">
             <div class="info">
                 <div class="title"></div>
@@ -356,7 +361,6 @@ const TEMPLATE = `
             <div class="tools">
                 <button class="tool stream" type="button" hidden><ha-icon icon="mdi:video-switch"></ha-icon><span class="stream-label"></span></button>
                 <button class="tool audio" type="button" hidden><ha-icon></ha-icon></button>
-                <button class="tool fullscreen" type="button" hidden><ha-icon></ha-icon></button>
             </div>
         </div>
     </div>
@@ -411,23 +415,8 @@ function defineCard(Base) {
             return camera ? {entity: camera} : {url: 'citofono'};
         }
 
-        static getConfigForm() {
-            return {
-                schema: [
-                    {name: 'entity', selector: {entity: {domain: 'camera'}}},
-                    {name: 'url', selector: {text: {}}},
-                    {name: 'sub_entity', selector: {entity: {domain: 'camera'}}},
-                    {name: 'sub_url', selector: {text: {}}},
-                    {name: 'poster_entity', selector: {entity: {domain: 'camera'}}},
-                    {name: 'title', selector: {text: {}}},
-                    {name: 'talk', selector: {boolean: {}}},
-                    {name: 'muted', selector: {boolean: {}}},
-                ],
-                computeHelper: ({name}) => ({
-                    url: 'go2rtc stream name or URL, used when no entity is set.',
-                    sub_entity: 'Optional second stream (Main/Sub switch).',
-                })[name],
-            };
+        static getConfigElement() {
+            return document.createElement('citofono-card-editor');
         }
 
         setConfig(input) {
@@ -475,7 +464,8 @@ function defineCard(Base) {
 
         t(key) {
             if (!this.texts) {
-                const lang = (this.config?.language || this._hass?.locale?.language || this._hass?.language || 'en').toLowerCase();
+                const configured = this.config?.language && this.config.language !== 'auto' ? this.config.language : null;
+                const lang = (configured || this._hass?.locale?.language || this._hass?.language || 'en').toLowerCase();
                 const base = TEXTS[lang.split('-')[0]] || TEXTS.en;
                 this.texts = {...TEXTS.en, ...base, ...(this.config?.text || {})};
             }
@@ -633,7 +623,8 @@ function defineCard(Base) {
             this.onmessage.citofono = msg => {
                 if (msg.type === 'error') {
                     console.warn(`[${CARD_TYPE}] stream error`, msg.value);
-                    if (!this.playingSince) this.setStatus(`${this.t('error')}: ${msg.value}`, STATUS_HOLD_MS);
+                    // Details (which may include internal URLs and tokens) only go to the console.
+                    if (!this.playingSince) this.setStatus(this.t('error'), STATUS_HOLD_MS);
                 }
             };
             return modes;
@@ -994,6 +985,351 @@ function defineCard(Base) {
 function setVar(el, name, value) {
     if (value) el.style.setProperty(name, value);
     else el.style.removeProperty(name);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Visual editor                                                            */
+/* ------------------------------------------------------------------------ */
+
+const EDITOR_LABELS = {
+    en: {
+        entity: 'Camera', url: 'go2rtc stream (instead of the camera)', sub_entity: 'Sub stream camera',
+        sub_url: 'Sub go2rtc stream', poster_entity: 'Image while loading', title: 'Title',
+        fit: 'Video fit', controls: 'Buttons position', talk: 'Talk button', fullscreen_button: 'Full screen button',
+        audio_button: 'Audio on/off button', muted: 'Start muted',
+        button_entity: 'Entity (state shown on the button)', button_entity_help: 'Optional. Without a tap action, the button toggles it.',
+        name: 'Name', icon: 'Icon', active_icon: 'Icon when active', appearance: 'Colour', position: 'Side',
+        confirm: 'Ask for a second tap', success_status: 'Message after tap', tap_action: 'Tap action',
+        buttons: 'Buttons', add: 'Add button', remove: 'Remove', up: 'Move up', down: 'Move down',
+        cover: 'Fill (crop)', contain: 'Whole image', overlay: 'Over the video', below: 'Below the video',
+        left: 'Left of Talk', right: 'Right of Talk',
+        default: 'Default', primary: 'Blue', success: 'Green', warning: 'Yellow', alert: 'Red',
+        button: 'Button', yaml_hint: 'Add the buttons that open doors, gates or run scripts.',
+        advanced: 'Advanced', texts: 'Texts', auto: 'Automatic', text_for: 'Text instead of',
+        main_label: 'Main stream label', sub_label: 'Sub stream label', aspect_ratio: 'Aspect ratio',
+        watchdog: 'Reconnect after no video for', confirm_timeout: 'Time for the second tap', language: 'Language',
+        server: 'go2rtc server', mode: 'Playback modes',
+        active_states: 'Active states (highlighted)', disabled_states: 'States that disable the button',
+        background: 'Background colour (e.g. #f5b640)', color: 'Icon colour',
+        talk: 'Talk button', hang_up: 'Hang up', talking: 'While talking', connecting: 'Connecting', no_signal: 'No video', main: 'Main', sub: 'Sub',
+        watchdog_help: '0 disables the watchdog.',
+        mode_help: 'Default: webrtc,mse,hls,mjpeg',
+        url_help: 'Only for go2rtc streams without a camera entity. Admin users only.',
+    },
+    it: {
+        entity: 'Telecamera', url: 'Stream go2rtc (al posto della telecamera)', sub_entity: 'Telecamera stream Sub',
+        sub_url: 'Stream go2rtc Sub', poster_entity: 'Immagine durante il caricamento', title: 'Titolo',
+        fit: 'Adattamento video', controls: 'Posizione pulsanti', talk: 'Pulsante Parla', fullscreen_button: 'Pulsante schermo intero',
+        audio_button: 'Pulsante audio on/off', muted: 'Avvia senza audio',
+        button_entity: 'Entità (stato mostrato sul pulsante)', button_entity_help: 'Facoltativa. Senza azione al tocco, il pulsante la commuta.',
+        name: 'Nome', icon: 'Icona', active_icon: 'Icona quando attivo', appearance: 'Colore', position: 'Lato',
+        confirm: 'Chiedi un secondo tocco', success_status: 'Messaggio dopo il tocco', tap_action: 'Azione al tocco',
+        buttons: 'Pulsanti', add: 'Aggiungi pulsante', remove: 'Elimina', up: 'Sposta su', down: 'Sposta giù',
+        cover: 'Riempi (ritaglia)', contain: 'Immagine intera', overlay: 'Sopra il video', below: 'Sotto il video',
+        left: 'A sinistra di Parla', right: 'A destra di Parla',
+        default: 'Predefinito', primary: 'Blu', success: 'Verde', warning: 'Giallo', alert: 'Rosso',
+        button: 'Pulsante', yaml_hint: 'Aggiungi i pulsanti che aprono porte, cancelli o avviano script.',
+        advanced: 'Avanzate', texts: 'Testi', auto: 'Automatico', text_for: 'Testo al posto di',
+        main_label: 'Etichetta stream Main', sub_label: 'Etichetta stream Sub', aspect_ratio: 'Formato',
+        watchdog: 'Riconnetti se nessun video per', confirm_timeout: 'Tempo per il secondo tocco', language: 'Lingua',
+        server: 'Server go2rtc', mode: 'Modalità di riproduzione',
+        active_states: 'Stati attivi (evidenziato)', disabled_states: 'Stati che disattivano il pulsante',
+        background: 'Colore di sfondo (es. #f5b640)', color: 'Colore icona',
+        talk: 'Pulsante Parla', hang_up: 'Chiudi', talking: 'Durante la conversazione', connecting: 'Connessione', no_signal: 'Nessun video', main: 'Main', sub: 'Sub',
+        watchdog_help: '0 disattiva il watchdog.',
+        mode_help: 'Predefinito: webrtc,mse,hls,mjpeg',
+        url_help: 'Solo per stream go2rtc senza entità telecamera. Solo utenti amministratori.',
+    },
+};
+
+const COMMON_STATES = ['on', 'off', 'open', 'opening', 'closed', 'closing', 'locked', 'unlocked', 'unlocking', 'jammed', 'playing', 'idle'];
+
+class CitofonoCardEditor extends HTMLElement {
+    setConfig(config) {
+        // Home Assistant echoes every config-changed back here: re-rendering
+        // would drop the focus of the field being edited.
+        if (this._config && JSON.stringify(config) === JSON.stringify(this._config)) return;
+        this._config = {...config};
+        this.render();
+    }
+
+    set hass(hass) {
+        this._hass = hass;
+        this.shadowRoot?.querySelectorAll('ha-form').forEach(form => { form.hass = hass; });
+        if (!this.shadowRoot) this.render();
+    }
+
+    l(key) {
+        const lang = (this._hass?.locale?.language || this._hass?.language || 'en').split('-')[0];
+        return (EDITOR_LABELS[lang] || EDITOR_LABELS.en)[key] ?? EDITOR_LABELS.en[key] ?? key;
+    }
+
+    defaultText(key) {
+        const lang = (this._config?.language && this._config.language !== 'auto' ? this._config.language
+            : this._hass?.locale?.language || this._hass?.language || 'en').split('-')[0];
+        return (TEXTS[lang] || TEXTS.en)[key];
+    }
+
+    helper(name) {
+        return this.l(`${name}_help`) === `${name}_help` ? undefined : this.l(`${name}_help`);
+    }
+
+    options(values) {
+        return values.map(value => ({value, label: this.l(value)}));
+    }
+
+    mainSchema() {
+        return [
+            {name: 'entity', selector: {entity: {domain: 'camera'}}},
+            {name: 'sub_entity', selector: {entity: {domain: 'camera'}}},
+            {name: 'title', selector: {text: {}}},
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'fit', selector: {select: {mode: 'dropdown', options: this.options(['cover', 'contain'])}}},
+                    {name: 'controls', selector: {select: {mode: 'dropdown', options: this.options(['overlay', 'below'])}}},
+                ],
+            },
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'talk', selector: {boolean: {}}},
+                    {name: 'fullscreen_button', selector: {boolean: {}}},
+                ],
+            },
+            {
+                type: 'expandable', name: '', title: this.l('advanced'), icon: 'mdi:tune', schema: [
+                    {
+                        type: 'grid', name: '', schema: [
+                            {name: 'main_label', selector: {text: {}}},
+                            {name: 'sub_label', selector: {text: {}}},
+                        ],
+                    },
+                    {
+                        type: 'grid', name: '', schema: [
+                            {name: 'aspect_ratio', selector: {select: {mode: 'dropdown', custom_value: true, options: [
+                                {value: '16:9', label: '16:9'}, {value: '4:3', label: '4:3'}, {value: '1:1', label: '1:1'},
+                                {value: 'auto', label: this.l('auto')},
+                            ]}}},
+                            {name: 'watchdog', selector: {number: {min: 0, max: 300, step: 1, mode: 'box', unit_of_measurement: 's'}}},
+                        ],
+                    },
+                    {name: 'confirm_timeout', selector: {number: {min: 1, max: 15, step: 0.5, mode: 'slider', unit_of_measurement: 's'}}},
+                    {name: 'poster_entity', selector: {entity: {domain: 'camera'}}},
+                    {
+                        type: 'grid', name: '', schema: [
+                            {name: 'audio_button', selector: {boolean: {}}},
+                            {name: 'muted', selector: {boolean: {}}},
+                        ],
+                    },
+                    {name: 'language', selector: {select: {mode: 'dropdown', options: [
+                        {value: 'auto', label: this.l('auto')}, {value: 'it', label: 'Italiano'}, {value: 'en', label: 'English'},
+                    ]}}},
+                ],
+            },
+            {
+                type: 'expandable', name: '', title: 'go2rtc', icon: 'mdi:video-wireless', schema: [
+                    {name: 'url', selector: {text: {}}},
+                    {name: 'sub_url', selector: {text: {}}},
+                    {name: 'server', selector: {text: {}}},
+                    {name: 'mode', selector: {text: {}}},
+                ],
+            },
+            {
+                type: 'expandable', name: 'text', title: this.l('texts'), icon: 'mdi:format-text', schema:
+                    ['talk', 'hang_up', 'talking', 'confirm', 'connecting', 'no_signal', 'main', 'sub']
+                        .map(name => ({name, textKey: true, selector: {text: {}}})),
+            },
+        ];
+    }
+
+    buttonSchema() {
+        return [
+            {name: 'button_entity', selector: {entity: {}}},
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'name', selector: {text: {}}},
+                    {name: 'icon', selector: {icon: {}}},
+                ],
+            },
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'appearance', selector: {select: {mode: 'dropdown', options: this.options(Object.keys(APPEARANCES))}}},
+                    {name: 'position', selector: {select: {mode: 'dropdown', options: this.options(['left', 'right'])}}},
+                ],
+            },
+            {name: 'confirm', selector: {boolean: {}}},
+            {name: 'success_status', selector: {text: {}}},
+            {name: 'tap_action', selector: {ui_action: {}}},
+            {
+                type: 'expandable', name: '', title: this.l('advanced'), icon: 'mdi:tune', schema: [
+                    {name: 'active_icon', selector: {icon: {}}},
+                    {name: 'active_states', selector: {select: {multiple: true, custom_value: true, options: COMMON_STATES}}},
+                    {name: 'disabled_states', selector: {select: {multiple: true, custom_value: true, options: COMMON_STATES}}},
+                    {
+                        type: 'grid', name: '', schema: [
+                            {name: 'background', selector: {text: {}}},
+                            {name: 'color', selector: {text: {}}},
+                        ],
+                    },
+                ],
+            },
+        ];
+    }
+
+    get buttons() {
+        return (this._config.buttons || []).map(b => (typeof b === 'string' ? {entity: b} : {...b}));
+    }
+
+    emit(config) {
+        this._config = config;
+        this.dispatchEvent(new CustomEvent('config-changed', {detail: {config}, bubbles: true, composed: true}));
+    }
+
+    setButtons(buttons) {
+        this.emit({...this._config, buttons});
+        this.render();
+    }
+
+    addButton() {
+        this.setButtons([...this.buttons, {position: 'left'}]);
+    }
+
+    removeButton(i) {
+        const buttons = this.buttons;
+        buttons.splice(i, 1);
+        this.setButtons(buttons);
+    }
+
+    moveButton(i, delta) {
+        const buttons = this.buttons;
+        const j = i + delta;
+        if (j < 0 || j >= buttons.length) return;
+        [buttons[i], buttons[j]] = [buttons[j], buttons[i]];
+        this.setButtons(buttons);
+    }
+
+    updateButton(i, value) {
+        const buttons = this.buttons;
+        const prev = buttons[i];
+        const next = {...prev, ...value};
+        // Keep a custom confirm text written in YAML while the box stays ticked.
+        if (next.confirm === true && typeof prev.confirm === 'string') next.confirm = prev.confirm;
+        for (const [k, v] of Object.entries(next)) {
+            if (v === '' || v === undefined || v === null || (k === 'confirm' && v === false)) delete next[k];
+            else if (Array.isArray(v) && !v.length) delete next[k];
+        }
+        if (next.appearance === 'default') delete next.appearance;
+        buttons[i] = next;
+        this.emit({...this._config, buttons}); // no re-render: keeps focus while typing
+    }
+
+    updateMain(value) {
+        const next = {...this._config, ...value};
+        const defaults = {
+            fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
+            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3,
+        };
+        if (isObject(next.text)) {
+            next.text = Object.fromEntries(Object.entries(next.text).filter(([, v]) => typeof v === 'string' && v.trim()));
+        }
+        for (const [k, v] of Object.entries(next)) {
+            if (v === '' || v === undefined || v === null || defaults[k] === v || (isObject(v) && !Object.keys(v).length)) delete next[k];
+        }
+        this.emit(next);
+    }
+
+    makeForm(data, schema, onChange) {
+        const form = document.createElement('ha-form');
+        form.hass = this._hass;
+        form.data = data;
+        form.schema = schema;
+        form.computeLabel = item => (item.textKey ? `${this.l('text_for')} “${this.defaultText(item.name)}”` : this.l(item.name));
+        form.computeHelper = item => this.helper(item.name);
+        form.addEventListener('value-changed', ev => {
+            ev.stopPropagation();
+            onChange(ev.detail.value);
+        });
+        return form;
+    }
+
+    makeIconButton(icon, label, onClick, disabled = false) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'icon-btn';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.disabled = disabled;
+        const i = document.createElement('ha-icon');
+        i.setAttribute('icon', icon);
+        b.appendChild(i);
+        b.addEventListener('click', onClick);
+        return b;
+    }
+
+    render() {
+        if (!this._config) return;
+        if (!this.shadowRoot) this.attachShadow({mode: 'open'});
+        const root = this.shadowRoot;
+        root.innerHTML = `
+<style>
+    .section { margin-top: 24px; }
+    h3 { margin: 0 0 8px; font-size: 16px; font-weight: 500; }
+    .hint { color: var(--secondary-text-color); font-size: 13px; margin: 0 0 12px; }
+    .button-box { border: 1px solid var(--divider-color, #ccc); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+    .button-head { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+    .button-head span { flex: 1; font-weight: 500; }
+    .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%;
+        background: none; color: var(--primary-text-color); cursor: pointer; }
+    .icon-btn:hover:not(:disabled) { background: var(--secondary-background-color, rgba(0,0,0,.06)); }
+    .icon-btn:disabled { opacity: .3; cursor: default; }
+    .add { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 18px; cursor: pointer;
+        border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; }
+</style>
+<div class="main"></div>
+<div class="section">
+    <h3></h3>
+    <p class="hint"></p>
+    <div class="list"></div>
+    <button type="button" class="add"><ha-icon icon="mdi:plus"></ha-icon><span></span></button>
+</div>`;
+        const mainData = {
+            fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
+            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3, ...this._config,
+        };
+        root.querySelector('.main').appendChild(this.makeForm(mainData, this.mainSchema(), v => this.updateMain(v)));
+        root.querySelector('h3').textContent = this.l('buttons');
+        root.querySelector('.hint').textContent = this.l('yaml_hint');
+        root.querySelector('.add span').textContent = this.l('add');
+        root.querySelector('.add').addEventListener('click', () => this.addButton());
+
+        const list = root.querySelector('.list');
+        const buttons = this.buttons;
+        buttons.forEach((button, i) => {
+            const box = document.createElement('div');
+            box.className = 'button-box';
+            box.dataset.index = String(i);
+            const head = document.createElement('div');
+            head.className = 'button-head';
+            const title = document.createElement('span');
+            title.textContent = button.name || button.entity || `${this.l('button')} ${i + 1}`;
+            head.append(
+                title,
+                this.makeIconButton('mdi:arrow-up', this.l('up'), () => this.moveButton(i, -1), i === 0),
+                this.makeIconButton('mdi:arrow-down', this.l('down'), () => this.moveButton(i, 1), i === buttons.length - 1),
+                this.makeIconButton('mdi:delete', this.l('remove'), () => this.removeButton(i)),
+            );
+            const data = {appearance: 'default', position: 'left', ...button, confirm: !!button.confirm, button_entity: button.entity};
+            delete data.entity;
+            box.append(head, this.makeForm(data, this.buttonSchema(), v => {
+                const {button_entity: entity, ...rest} = v;
+                this.updateButton(i, {...rest, entity});
+            }));
+            list.appendChild(box);
+        });
+    }
+}
+
+if (!customElements.get('citofono-card-editor')) {
+    customElements.define('citofono-card-editor', CitofonoCardEditor);
 }
 
 /* ------------------------------------------------------------------------ */

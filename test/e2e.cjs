@@ -296,6 +296,73 @@ test('controls: below puts the buttons under the video', async page => {
     assert.ok(Math.abs(overlay.controlsBottom - overlay.stageBottom) < 1, JSON.stringify(overlay));
 });
 
+test('no mute button by default, full screen in the bottom-right corner', async page => {
+    await page.setViewportSize({width: 600, height: 800});
+    await mountCard(page, {entity: 'camera.citofono', controls: 'below'});
+    assert.equal(await page.locator('citofono-card >> .audio').isHidden(), true, 'audio button hidden by default');
+    const pos = await page.evaluate(() => {
+        const r = s => window.card.shadowRoot.querySelector(s).getBoundingClientRect();
+        return {stage: r('.stage').toJSON(), fs: r('.fullscreen').toJSON()};
+    });
+    assert.ok(pos.fs.width > 0, 'full screen button visible');
+    assert.ok(pos.fs.right <= pos.stage.right && pos.stage.right - pos.fs.right < 30, JSON.stringify(pos));
+    assert.ok(pos.fs.bottom <= pos.stage.bottom && pos.stage.bottom - pos.fs.bottom < 30, JSON.stringify(pos));
+    await mountCard(page, {entity: 'camera.citofono', audio_button: true});
+    assert.equal(await page.locator('citofono-card >> .audio').isVisible(), true, 'audio_button: true shows it');
+});
+
+test('visual editor edits the buttons list', async page => {
+    const result = await page.evaluate(() => {
+        const ed = document.createElement('citofono-card-editor');
+        document.body.appendChild(ed);
+        const events = [];
+        ed.addEventListener('config-changed', ev => events.push(ev.detail.config));
+        ed.hass = window.makeHass({});
+        ed.setConfig({type: 'custom:citofono-card', entity: 'camera.citofono', buttons: ['light.ingresso']});
+        const root = ed.shadowRoot;
+        const boxes = () => root.querySelectorAll('.button-box').length;
+        const before = boxes();
+        root.querySelector('.add').click();
+        const afterAdd = boxes();
+        // Simulate ha-form of the new button.
+        const form = root.querySelectorAll('.button-box ha-form')[1];
+        form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {
+            button_entity: 'switch.cancelletto', name: 'Cancelletto', appearance: 'warning', position: 'left', confirm: true,
+            tap_action: {action: 'perform-action', perform_action: 'switch.turn_on', target: {entity_id: 'switch.cancelletto'}},
+        }}}));
+        // Echo from Home Assistant must not rebuild the editor.
+        const formRef = root.querySelectorAll('.button-box ha-form')[1];
+        ed.setConfig(events.at(-1));
+        const kept = root.querySelectorAll('.button-box ha-form')[1] === formRef;
+        // Move the new button up, then delete the first one.
+        root.querySelectorAll('.button-box')[1].querySelector('[aria-label="Move up"]').click();
+        const moved = events.at(-1).buttons.map(b => b.entity);
+        root.querySelectorAll('.button-box')[1].querySelector('[aria-label="Remove"]').click();
+        const final = events.at(-1);
+        // Main form: default values are not written to YAML.
+        root.querySelector('.main ha-form').dispatchEvent(new CustomEvent('value-changed', {detail: {value: {
+            ...final, controls: 'below', talk: true, fit: 'cover',
+        }}}));
+        const main = events.at(-1);
+        ed.remove();
+        return {before, afterAdd, added: events[0].buttons, kept, moved, final, main};
+    });
+    assert.equal(result.before, 1);
+    assert.equal(result.afterAdd, 2);
+    assert.deepEqual(result.added, [{entity: 'light.ingresso'}, {position: 'left'}]);
+    assert.ok(result.kept, 'echoed config does not re-render');
+    assert.deepEqual(result.moved, ['switch.cancelletto', 'light.ingresso']);
+    assert.deepEqual(result.final.buttons, [{
+        position: 'left', entity: 'switch.cancelletto', name: 'Cancelletto', appearance: 'warning', confirm: true,
+        tap_action: {action: 'perform-action', perform_action: 'switch.turn_on', target: {entity_id: 'switch.cancelletto'}},
+    }]);
+    assert.equal(result.main.controls, 'below');
+    assert.ok(!('talk' in result.main) && !('fit' in result.main), JSON.stringify(result.main));
+    // A just-added empty button does not break the card.
+    await mountCard(page, {entity: 'camera.citofono', buttons: [{position: 'left'}, 'light.ingresso']});
+    assert.equal(await page.evaluate(() => window.card.shadowRoot.querySelectorAll('.left .action').length), 1);
+});
+
 test('texts can be overridden with text:', async page => {
     await mountCard(page, {entity: 'camera.citofono', text: {talk: 'Rispondi'}, sub_entity: 'camera.citofono_sub', main_label: 'HD'});
     assert.equal(await page.locator('citofono-card >> .talk').getAttribute('aria-label'), 'Rispondi');
@@ -305,7 +372,7 @@ test('texts can be overridden with text:', async page => {
 test('invalid configuration is rejected', async page => {
     const errors = await page.evaluate(() => {
         const card = document.createElement('citofono-card');
-        const bad = [{}, {entity: 'light.x'}, {entity: 'camera.x', buttons: [{}]}, {entity: 'camera.x', watchdog: -1},
+        const bad = [{}, {entity: 'light.x'}, {entity: 'camera.x', buttons: [{entity: 'not-an-entity'}]}, {entity: 'camera.x', watchdog: -1},
             {entity: 'camera.x', controls: 'top'}, {entity: 'camera.x', buttons: [{entity: 'light.x', appearance: 'pink'}]}];
         return bad.map(c => {
             try { card.setConfig(c); return null; } catch (e) { return e.message; }
