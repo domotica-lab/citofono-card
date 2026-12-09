@@ -4,6 +4,10 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.0.1
+
+- README: real screenshot of the card (demo scene, no real camera).
+
 ## 1.0.0
 
 First public release of **Citofono Card**, a Lovelace intercom card for Home Assistant.

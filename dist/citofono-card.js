@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';

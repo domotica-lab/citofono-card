@@ -8,7 +8,7 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 
 🇮🇹 [Italiano più sotto](#italiano)
 
-![Citofono Card](https://raw.githubusercontent.com/domotica-lab/citofono-card/main/images/screenshot.png)
+![Citofono Card: video with buttons below (demo scene)](https://raw.githubusercontent.com/domotica-lab/citofono-card/main/images/screenshot.png)
 
 ## Features
 
