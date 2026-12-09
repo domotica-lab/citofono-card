@@ -1,14 +1,14 @@
 # Citofono Card
 
-[![Validate](https://github.com/OWNER/citofono-card/actions/workflows/validate.yml/badge.svg)](https://github.com/OWNER/citofono-card/actions/workflows/validate.yml)
-[![GitHub release](https://img.shields.io/github/v/release/OWNER/citofono-card)](https://github.com/OWNER/citofono-card/releases)
+[![Validate](https://github.com/domotica-lab/citofono-card/actions/workflows/validate.yml/badge.svg)](https://github.com/domotica-lab/citofono-card/actions/workflows/validate.yml)
+[![GitHub release](https://img.shields.io/github/v/release/domotica-lab/citofono-card)](https://github.com/domotica-lab/citofono-card/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A Lovelace card that turns a camera into an **intercom**. It shows live video, lets you **talk back** through the browser microphone, switches between a **Main and a Sub stream**, and adds **door/gate/light buttons** that follow entity state and can ask for a **double-tap confirmation**.
 
 🇮🇹 [Italiano più sotto](#italiano)
 
-![Citofono Card](https://raw.githubusercontent.com/OWNER/citofono-card/main/images/screenshot.png)
+![Citofono Card](https://raw.githubusercontent.com/domotica-lab/citofono-card/main/images/screenshot.png)
 
 ## Features
 
@@ -32,15 +32,15 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 
 ### Home Assistant Marketplace (HACS)
 
-[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=OWNER&repository=citofono-card&category=plugin)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=domotica-lab&repository=citofono-card&category=plugin)
 
-1. Click the button above, or open the **Marketplace** in Home Assistant and search for **Citofono Card**. If it is not listed yet, add `https://github.com/OWNER/citofono-card` as a custom repository with type **Dashboard**.
+1. Click the button above, or open the **Marketplace** in Home Assistant and search for **Citofono Card**. If it is not listed yet, add `https://github.com/domotica-lab/citofono-card` as a custom repository with type **Dashboard**.
 2. Click **Download**.
 3. Reload the browser (clear the cache on mobile apps).
 
 ### Manual
 
-1. Download `citofono-card.js` from the [latest release](https://github.com/OWNER/citofono-card/releases/latest).
+1. Download `citofono-card.js` from the [latest release](https://github.com/domotica-lab/citofono-card/releases/latest).
 2. Copy it to `config/www/citofono-card.js`.
 3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
    - URL: `/local/citofono-card.js?v=1.0.0` (change `v` on every update to refresh caches)
@@ -208,7 +208,7 @@ See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Ca
 - HTTPS (oppure l'app mobile) per usare **Parla**.
 
 ### Installazione
-- **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/OWNER/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
+- **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/domotica-lab/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
 - **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.0.0` di tipo *Modulo JavaScript*.
 
 ### Configurazione

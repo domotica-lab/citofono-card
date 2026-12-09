@@ -1,6 +1,6 @@
 /*!
  * Citofono Card — a Lovelace intercom card for Home Assistant.
- * MIT License. https://github.com/OWNER/citofono-card
+ * MIT License. https://github.com/domotica-lab/citofono-card
  *
  * Requires the WebRTC Camera integration (AlexxIT/WebRTC), which provides the
  * VideoRTC player from go2rtc (MIT). VideoRTC is loaded at runtime and is not
@@ -1034,7 +1034,7 @@ if (!window.customCards.some(card => card.type === CARD_TYPE)) {
         name: 'Citofono Card',
         preview: false,
         description: 'Intercom card: live video, two-way talk, Main/Sub stream and door/gate buttons.',
-        documentationURL: 'https://github.com/OWNER/citofono-card',
+        documentationURL: 'https://github.com/domotica-lab/citofono-card',
     });
 }
 
