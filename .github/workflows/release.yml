@@ -1,41 +1,89 @@
 name: Release
 
+# Fully automatic: after "Validate" succeeds on a push to main, a release
+# vX.Y.Z is created when the VERSION constant in dist/citofono-card.js names a
+# version that has not been released yet. Release notes come from CHANGELOG.md.
+# To publish an update: bump VERSION, add a "## X.Y.Z" section to CHANGELOG.md,
+# push to main.
+
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [Validate]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Check version and attach card
+    name: Create release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ env.SHA }}
 
-      - name: VERSION must match the tag
-        env:
-          TAG: ${{ github.event.release.tag_name }}
+      - name: Read VERSION
+        id: version
         run: |
           version="$(sed -nE "s/^const VERSION = '([^']+)';$/\1/p" dist/citofono-card.js)"
-          if [ -z "$version" ]; then
-            echo "::error::VERSION constant not found in dist/citofono-card.js"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION constant missing or not X.Y.Z in dist/citofono-card.js (got '$version')"
             exit 1
           fi
-          if [ "$version" != "${TAG#v}" ]; then
-            echo "::error::VERSION is $version but the release tag is $TAG"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Already released?
+        id: check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION already released, nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Release notes from CHANGELOG.md
+        if: steps.check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[?" v "\\]?([ ]|$)" { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section '## $VERSION'"
             exit 1
           fi
-          echo "VERSION $version matches tag $TAG"
+          cat notes.md
 
       - name: Syntax check
+        if: steps.check.outputs.exists == 'false'
         run: node --check dist/citofono-card.js
 
-      - name: Attach dist/citofono-card.js
+      - name: Create release with dist/citofono-card.js
+        if: steps.check.outputs.exists == 'false'
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/citofono-card.js --clobber
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/citofono-card.js \
+            --target "$SHA" \
+            --title "v$VERSION" \
+            --notes-file notes.md \
+            --latest

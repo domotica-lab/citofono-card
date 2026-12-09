@@ -176,6 +176,10 @@ See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Ca
 | *Talk requires HTTPS* | Open Home Assistant over HTTPS (or use the mobile app) and allow the microphone. |
 | Reconnects in a loop | The camera is slow to deliver the first frame. Raise `watchdog` (e.g. `40`) or set it to `0`. |
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, and the Marketplace notifies you of each new version.
+
 ## Credits
 
 - [VideoRTC](https://github.com/AlexxIT/go2rtc) by AlexxIT (MIT), loaded at runtime from the [WebRTC Camera](https://github.com/AlexxIT/WebRTC) integration.
