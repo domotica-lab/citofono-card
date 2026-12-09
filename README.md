@@ -1,0 +1,235 @@
+# Citofono Card
+
+[![Validate](https://github.com/OWNER/citofono-card/actions/workflows/validate.yml/badge.svg)](https://github.com/OWNER/citofono-card/actions/workflows/validate.yml)
+[![GitHub release](https://img.shields.io/github/v/release/OWNER/citofono-card)](https://github.com/OWNER/citofono-card/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A Lovelace card that turns a camera into an **intercom**. It shows live video, lets you **talk back** through the browser microphone, switches between a **Main and a Sub stream**, and adds **door/gate/light buttons** that follow entity state and can ask for a **double-tap confirmation**.
+
+🇮🇹 [Italiano più sotto](#italiano)
+
+![Citofono Card](https://raw.githubusercontent.com/OWNER/citofono-card/main/images/screenshot.png)
+
+## Features
+
+- Live video through the [WebRTC Camera](https://github.com/AlexxIT/WebRTC) integration, using its **WebRTC → MSE → HLS → MJPEG** fallback.
+- **Correct request signing.** The path sent to `auth/sign_path` includes the query (`entity=`, `url=`, `server=`), so Home Assistant accepts the WebSocket.
+- **20 s watchdog.** If no video frame arrives for 20 seconds (configurable), the card signs a fresh path and reconnects.
+- **Main/Sub switch** (`sub_entity` or `sub_url`). Each browser remembers the choice.
+- **Talk** button: two-way audio over WebRTC with the browser microphone. Requires HTTPS.
+- **Audio on/off** and **full screen** buttons.
+- Action buttons that are **active** or **disabled** depending on entity state, with an optional **double-tap confirm** that sends exactly one action.
+- English and Italian built in. Every text can be changed with `text:`.
+- One JavaScript file with no build step and no bundled dependencies.
+
+## Requirements
+
+- Home Assistant **2024.11** or newer.
+- The **[WebRTC Camera](https://github.com/AlexxIT/WebRTC)** custom integration (AlexxIT), installed and configured. It provides the go2rtc `VideoRTC` player (MIT) that this card extends. The player is **loaded at runtime** from your Home Assistant and is **not included** in this repository. Versions up to 3.6.x (`/webrtc/video-rtc.js`) and 3.7.0 or newer (`/webrtc/webrtc-camera.js`) are both supported.
+- HTTPS (or the Home Assistant mobile app) for the Talk button. Browsers allow the microphone only in a secure context.
+
+## Installation
+
+### Home Assistant Marketplace (HACS)
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=OWNER&repository=citofono-card&category=plugin)
+
+1. Click the button above, or open the **Marketplace** in Home Assistant and search for **Citofono Card**. If it is not listed yet, add `https://github.com/OWNER/citofono-card` as a custom repository with type **Dashboard**.
+2. Click **Download**.
+3. Reload the browser (clear the cache on mobile apps).
+
+### Manual
+
+1. Download `citofono-card.js` from the [latest release](https://github.com/OWNER/citofono-card/releases/latest).
+2. Copy it to `config/www/citofono-card.js`.
+3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
+   - URL: `/local/citofono-card.js?v=1.0.0` (change `v` on every update to refresh caches)
+   - Type: **JavaScript module**
+4. Reload the browser.
+
+## Configuration
+
+Minimal:
+
+```yaml
+type: custom:citofono-card
+entity: camera.citofono
+```
+
+### Card options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `entity` | string | — | Camera entity (`camera.*`). Required unless `url` is set. |
+| `url` | string | — | go2rtc stream name or URL. Used when `entity` is not set. |
+| `server` | string | — | go2rtc server URL, if it is not the one configured in WebRTC Camera. |
+| `sub_entity` | string | — | Second camera entity. Shows the Main/Sub switch. |
+| `sub_url` | string | — | Second go2rtc stream. Used for Sub when `sub_entity` is not set. |
+| `main_label` | string | `Main` | Label of the main stream on the switch. |
+| `sub_label` | string | `Sub` | Label of the sub stream on the switch. |
+| `mode` | string | `webrtc,mse,hls,mjpeg` | Playback technologies, tried in this order by VideoRTC. While talking, only `webrtc` is used. |
+| `media` | string | `video,audio` | Received media. The microphone is added automatically while talking. |
+| `poster_entity` | string | `entity` | Camera whose snapshot is shown while the stream connects. |
+| `title` | string | — | Text shown in the top-left corner. |
+| `aspect_ratio` | string/number | `16:9` | Video area ratio, e.g. `4:3`, `1.5`, or `auto` to fill the parent height. |
+| `fit` | `cover`/`contain` | `cover` | How the video fills the area. |
+| `muted` | boolean | `true` | Start with audio off. Browsers may force mute until the first tap. |
+| `talk` | boolean | `true` | Show the Talk button. |
+| `audio_button` | boolean | `true` | Show the audio on/off button. When `false`, tapping the video unmutes it. |
+| `fullscreen_button` | boolean | `true` | Show the full screen button (hidden where full screen is not supported). |
+| `watchdog` | number | `20` | Seconds without frames before reconnecting. `0` disables it, and the minimum is `5`. |
+| `confirm_timeout` | number | `3` | Seconds a button waits for the confirming second tap. |
+| `language` | string | HA language | Built-in texts: `en` or `it`. |
+| `text` | map | — | Overrides for any text (see below). |
+| `buttons` | list | `[]` | Action buttons (see below). |
+
+### Button options
+
+A button can be just an entity id (`- light.ingresso`) or an object:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `entity` | string | — | Entity whose state drives the button. Required unless `tap_action` is set. |
+| `name` | string | friendly name | Tooltip and accessible label. |
+| `icon` | string | entity icon | Icon, e.g. `mdi:door`. |
+| `active_icon` | string | `icon` | Icon while the entity is active. |
+| `position` | `left`/`right` | `left` | Side of the Talk button. |
+| `tap_action` | action | see below | A standard Home Assistant [action](https://www.home-assistant.io/dashboards/actions/). |
+| `confirm` | boolean/string | `false` | Require a second tap within `confirm_timeout`. A string replaces the prompt text. |
+| `active_states` | list | `on, open, opening, unlocked, unlocking, playing, home, active` | States that highlight the button. |
+| `disabled_states` | list | `[]` | States that disable the button (e.g. `[opening, closing]`). |
+| `disabled` | boolean | `false` | Always disabled. |
+| `color` / `active_color` | string | white | Icon color, normal / active. |
+| `background` / `active_background` | string | dark / amber | Button background, normal / active. |
+
+Buttons are always disabled when their entity is `unavailable`, `unknown` or missing.
+
+The default `tap_action` depends on the entity domain:
+- `button.press` for `button`, `input_button.press` for `input_button`.
+- `script.turn_on` for `script`, `scene.turn_on` for `scene`.
+- `toggle` for everything else.
+
+When `confirm` is set, the card's double tap replaces Home Assistant's `confirmation:` dialog, so the action is not confirmed twice.
+
+### Texts
+
+Keys for `text:` are `connecting`, `reconnecting`, `no_signal`, `error`, `talk`, `hang_up`, `talk_starting`, `talking`, `mic_denied`, `mic_https`, `mic_unavailable`, `mute`, `unmute`, `fullscreen`, `exit_fullscreen`, `main`, `sub`, `switch_stream`, `confirm`, `unavailable`, `missing_source` and `missing_dependency`.
+
+```yaml
+text:
+  talk: Answer
+  hang_up: End call
+  confirm: Tap again to open
+```
+
+### Styling
+
+These CSS variables can be set with card-mod or a theme:
+- `--citofono-button-size` (default `60px`)
+- `--citofono-gap`
+- `--citofono-talk-background`
+- `--citofono-hangup-background`
+
+## Examples
+
+### Simple card
+
+```yaml
+type: custom:citofono-card
+entity: camera.citofono
+sub_entity: camera.citofono_sub
+title: Front door
+buttons:
+  - entity: light.porch
+    icon: mdi:lightbulb-outline
+    active_icon: mdi:lightbulb-on
+  - entity: lock.front_door
+    icon: mdi:door-closed-lock
+    active_icon: mdi:door-open
+    position: right
+    confirm: true
+    tap_action:
+      action: perform-action
+      perform_action: lock.open
+      target:
+        entity_id: lock.front_door
+```
+
+### Bubble Card pop-up
+
+See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Card](https://github.com/Clooos/Bubble-Card) pop-up (`#citofono`) with the intercom, a light, a door lock and a gate. The gate is disabled while it moves.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| *Custom element doesn't exist: citofono-card* | The resource is not loaded. Check it under **Resources**, then clear the browser/app cache. |
+| *WebRTC Camera integration not found* | Install and configure AlexxIT/WebRTC, then restart Home Assistant. |
+| Stays on *Connecting…* | Open the browser console and look for `citofono-card` messages. Check that the camera works in the WebRTC Camera card. |
+| Works for admins, not for other users | WebRTC Camera 3.7.0+ does not allow `url:` or `server:` for non-admin users. Use `entity:` instead. |
+| Video black when away from home | WebRTC needs a reachable go2rtc. With `mode: webrtc,mse,hls,mjpeg` the card falls back to MSE through Home Assistant. |
+| *Talk requires HTTPS* | Open Home Assistant over HTTPS (or use the mobile app) and allow the microphone. |
+| Reconnects in a loop | The camera is slow to deliver the first frame. Raise `watchdog` (e.g. `40`) or set it to `0`. |
+
+## Credits
+
+- [VideoRTC](https://github.com/AlexxIT/go2rtc) by AlexxIT (MIT), loaded at runtime from the [WebRTC Camera](https://github.com/AlexxIT/WebRTC) integration.
+- Layout inspired by [intercom-camera-card](https://github.com/alphasixtyfive/intercom-camera-card) (MIT).
+
+## License
+
+[MIT](LICENSE)
+
+---
+
+## Italiano
+
+**Citofono Card** trasforma una telecamera in un citofono dentro Home Assistant:
+- Video in diretta.
+- **Parla** con il microfono del telefono o del PC.
+- Passaggio **Main/Sub** tra due flussi.
+- Pulsanti per porta, cancello e luci che seguono lo stato delle entità, con **conferma a doppio tocco**.
+
+### Cosa fa
+- Riproduce il video tramite l'integrazione **WebRTC Camera** (AlexxIT), con ripiego automatico WebRTC → MSE → HLS → MJPEG.
+- Firma correttamente la richiesta: il percorso firmato contiene `entity=`, `url=` e `server=`, quindi Home Assistant non rifiuta il WebSocket.
+- Il **watchdog** riconnette da solo se per 20 secondi non arrivano fotogrammi.
+- Ha i pulsanti audio on/off e schermo intero.
+- I testi sono in italiano automaticamente se Home Assistant è in italiano, e si possono cambiare con `text:`.
+
+### Requisiti
+- Home Assistant 2024.11 o successivo.
+- Integrazione [WebRTC Camera](https://github.com/AlexxIT/WebRTC) installata. Fornisce il lettore VideoRTC, che viene caricato all'avvio e **non** è incluso in questo repository.
+- HTTPS (oppure l'app mobile) per usare **Parla**.
+
+### Installazione
+- **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/OWNER/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
+- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.0.0` di tipo *Modulo JavaScript*.
+
+### Configurazione
+Tutte le opzioni sono nelle tabelle in inglese qui sopra. Un esempio completo con pop-up Bubble Card è in [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml).
+
+```yaml
+type: custom:citofono-card
+entity: camera.citofono
+sub_entity: camera.citofono_sub
+title: Ingresso
+buttons:
+  - entity: lock.portone
+    icon: mdi:door-closed-lock
+    confirm: true
+    position: right
+    tap_action:
+      action: perform-action
+      perform_action: lock.open
+      target:
+        entity_id: lock.portone
+text:
+  talk: Rispondi
+```
+
+### Problemi frequenti
+- **Resta su "Connessione…":** apri la console del browser e cerca i messaggi `citofono-card`. Controlla anche che la telecamera funzioni nella scheda di WebRTC Camera.
+- **Funziona per l'amministratore ma non per gli altri utenti:** da WebRTC Camera 3.7.0 `url:` e `server:` sono riservati agli amministratori. Usa `entity:`.
+- **"Per parlare serve HTTPS":** apri Home Assistant in HTTPS oppure usa l'app, e consenti l'uso del microfono.
+- **Si riconnette di continuo:** aumenta `watchdog` (per esempio `40`) oppure mettilo a `0`.

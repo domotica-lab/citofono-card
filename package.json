@@ -1,0 +1,14 @@
+{
+  "name": "citofono-card",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lovelace intercom card for Home Assistant (WebRTC Camera / go2rtc).",
+  "license": "MIT",
+  "scripts": {
+    "check": "node --check dist/citofono-card.js",
+    "test": "node test/e2e.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

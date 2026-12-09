@@ -1,0 +1,42 @@
+# Bubble Card pop-up with the intercom.
+# Open it with a link/navigation to #citofono (for example from a doorbell
+# notification or a button elsewhere on the dashboard).
+# Replace the entity ids with your own.
+type: vertical-stack
+cards:
+  - type: custom:bubble-card
+    card_type: pop-up
+    hash: "#citofono"
+    name: Citofono
+    icon: mdi:doorbell-video
+  - type: custom:citofono-card
+    entity: camera.citofono
+    sub_entity: camera.citofono_sub
+    title: Ingresso
+    aspect_ratio: "16:9"
+    muted: false
+    buttons:
+      - entity: light.luce_ingresso
+        icon: mdi:lightbulb-outline
+        active_icon: mdi:lightbulb-on
+      - entity: lock.portone
+        icon: mdi:door-closed-lock
+        active_icon: mdi:door-open
+        confirm: true
+        position: right
+        tap_action:
+          action: perform-action
+          perform_action: lock.open
+          target:
+            entity_id: lock.portone
+      - entity: cover.cancello
+        icon: mdi:gate
+        active_icon: mdi:gate-open
+        confirm: Aprire il cancello?
+        disabled_states: [opening, closing]
+        position: right
+        tap_action:
+          action: perform-action
+          perform_action: cover.open_cover
+          target:
+            entity_id: cover.cancello

@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Check version and attach card
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: VERSION must match the tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -nE "s/^const VERSION = '([^']+)';$/\1/p" dist/citofono-card.js)"
+          if [ -z "$version" ]; then
+            echo "::error::VERSION constant not found in dist/citofono-card.js"
+            exit 1
+          fi
+          if [ "$version" != "${TAG#v}" ]; then
+            echo "::error::VERSION is $version but the release tag is $TAG"
+            exit 1
+          fi
+          echo "VERSION $version matches tag $TAG"
+
+      - name: Syntax check
+        run: node --check dist/citofono-card.js
+
+      - name: Attach dist/citofono-card.js
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/citofono-card.js --clobber
