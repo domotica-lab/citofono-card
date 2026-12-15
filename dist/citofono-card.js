@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -21,8 +21,10 @@ const RETRY_DELAY_MS = 5000;
 const DONE_HOLD_MS = 1500;
 const DEFAULT_STANDBY = 30;
 const POSITIONS = ['left', 'right', 'video_left', 'video_right'];
-const CORNERS = ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'hidden'];
-const CORNER_CLASS = {top_left: 'tl', top_right: 'tr', bottom_left: 'bl', bottom_right: 'br'};
+const CORNERS = ['top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right', 'hidden'];
+const CORNER_CLASS = {
+    top_left: 'tl', top_center: 'tc', top_right: 'tr', bottom_left: 'bl', bottom_center: 'bc', bottom_right: 'br',
+};
 
 const TEXTS = {
     en: {
@@ -372,7 +374,11 @@ const TEMPLATE = `
     .corner.tr { top: 12px; right: 12px; }
     .corner.bl { bottom: 10px; left: 10px; }
     .corner.br { bottom: 10px; right: 10px; }
+    .corner.tc { top: 12px; left: 50%; transform: translateX(-50%); }
+    .corner.bc { bottom: 10px; left: 50%; transform: translateX(-50%); }
     .frame:not(.below) .corner.bl, .frame:not(.below) .corner.br { bottom: auto; top: 46px; }
+    .frame:not(.below) .corner.bc { bottom: auto; top: 46px; }
+    .frame:has(.corner.tc > *) .status { top: 48px; }
     .frame.nolive .live { display: none; }
     .tool {
         display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -484,7 +490,9 @@ const TEMPLATE = `
         <div class="live glass"><span class="dot"></span><span class="live-text"></span></div>
         <div class="clock"></div>
         <div class="corner tl"></div>
+        <div class="corner tc"></div>
         <div class="corner tr"></div>
+        <div class="corner bc"></div>
         <div class="status" role="status" aria-live="polite"></div>
         <div class="side video_left"></div>
         <div class="side video_right"></div>
@@ -1379,7 +1387,8 @@ const EDITOR_LABELS = {
         standby_help: 'Muted at once when hidden; reopening within this time is instant. 0 stops at once.',
         always_on: 'Always connected (instant, uses more bandwidth)', card_icon: 'Header icon',
         live_position: 'LIVE badge', clock_position: 'Clock',
-        top_left: 'Top left', top_right: 'Top right', bottom_left: 'Bottom left', bottom_right: 'Bottom right', hidden: 'Hidden',
+        top_left: 'Top left', top_center: 'Top centre', top_right: 'Top right',
+        bottom_left: 'Bottom left', bottom_center: 'Bottom centre', bottom_right: 'Bottom right', hidden: 'Hidden',
         default: 'Default', primary: 'Blue', success: 'Green', warning: 'Yellow', alert: 'Red',
         button: 'Button', yaml_hint: 'Add the buttons that open doors, gates or run scripts.',
         advanced: 'Advanced', texts: 'Texts', auto: 'Automatic', text_for: 'Text instead of',
@@ -1408,7 +1417,8 @@ const EDITOR_LABELS = {
         standby_help: "Audio muto appena si chiude; riaprendo entro questo tempo è immediato. 0 lo ferma subito.",
         always_on: 'Sempre connesso (immediato, usa più banda)', card_icon: 'Icona intestazione',
         live_position: 'Scritta LIVE', clock_position: 'Orologio',
-        top_left: 'In alto a sinistra', top_right: 'In alto a destra', bottom_left: 'In basso a sinistra', bottom_right: 'In basso a destra', hidden: 'Nascosto',
+        top_left: 'In alto a sinistra', top_center: 'In alto al centro', top_right: 'In alto a destra',
+        bottom_left: 'In basso a sinistra', bottom_center: 'In basso al centro', bottom_right: 'In basso a destra', hidden: 'Nascosto',
         default: 'Predefinito', primary: 'Blu', success: 'Verde', warning: 'Giallo', alert: 'Rosso',
         button: 'Pulsante', yaml_hint: 'Aggiungi i pulsanti che aprono porte, cancelli o avviano script.',
         advanced: 'Avanzate', texts: 'Testi', auto: 'Automatico', text_for: 'Testo al posto di',

@@ -4,6 +4,10 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.2.2
+
+- LIVE badge and clock can also be centred: `top_center`, `bottom_center`. With LIVE at the top centre, messages show just below it.
+
 ## 1.2.1
 
 - **LIVE badge and clock can be moved**: `live_position` and `clock_position` (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `hidden`), also in the visual editor.

@@ -495,6 +495,16 @@ test('live_position and clock_position move the LIVE badge and the clock', async
         return [...r.querySelector('.corner.bl').children].map(e => e.className.split(' ')[0]);
     });
     assert.deepEqual(parent, ['live', 'clock', 'tool'], 'LIVE, clock, then the audio button');
+    await mountCard(page, {entity: 'camera.citofono', controls: 'below', live_position: 'top_center', buttons: [{name: 'X', tap_action: {action: 'none'}, success_status: 'Ok'}]});
+    await page.evaluate(() => { window.card.playingSince = Date.now(); window.card.updateLive(); });
+    await page.locator('citofono-card >> [data-button="b0"]').click();
+    const c = await page.evaluate(() => {
+        const r = s => window.card.shadowRoot.querySelector(s).getBoundingClientRect();
+        const st = r('.stage'), live = r('.live'), status = r('.status');
+        return {centre: Math.abs((live.left + live.right) / 2 - (st.left + st.right) / 2), overlap: status.top < live.bottom};
+    });
+    assert.ok(c.centre < 2, JSON.stringify(c));
+    assert.equal(c.overlap, false, 'message below the centred LIVE badge');
     await mountCard(page, {entity: 'camera.citofono', live_position: 'hidden', clock_position: 'hidden'});
     const info = await page.evaluate(() => ({nolive: window.card.shadowRoot.querySelector('.frame').classList.contains('nolive'), clock: window.card.config.clock}));
     assert.deepEqual(info, {nolive: true, clock: false});

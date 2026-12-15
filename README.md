@@ -44,7 +44,7 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 1. Download `citofono-card.js` from the [latest release](https://github.com/domotica-lab/citofono-card/releases/latest).
 2. Copy it to `config/www/citofono-card.js`.
 3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
-   - URL: `/local/citofono-card.js?v=1.2.1` (change `v` on every update to refresh caches)
+   - URL: `/local/citofono-card.js?v=1.2.2` (change `v` on every update to refresh caches)
    - Type: **JavaScript module**
 4. Reload the browser.
 
@@ -90,7 +90,7 @@ entity: camera.citofono
 | `fullscreen_button` | boolean | `true` | Show the full screen button in the bottom-right corner of the video (hidden where full screen is not supported). |
 | `labels` | boolean | `true` | Show the button names under the buttons. |
 | `clock` | boolean | `true` | Show the time on the video while it plays. |
-| `live_position` | string | `top_left` | Corner of the **LIVE** badge: `top_left`, `top_right`, `bottom_left`, `bottom_right`, or `hidden`. |
+| `live_position` | string | `top_left` | Position of the **LIVE** badge: `top_left`, `top_center`, `top_right`, `bottom_left`, `bottom_center`, `bottom_right`, or `hidden`. |
 | `clock_position` | string | `top_right` | Corner of the clock, same values (`hidden` = no clock). In the same corner as LIVE, it goes next to it. |
 | `standby` | number/`always` | `30` | Seconds the stream stays connected, silent, after the card is hidden (e.g. a closed pop-up). Reopening within this time is instant. `0` stops at once; `always` keeps it connected all the time (instant also at first open, uses more bandwidth). |
 | `watchdog` | number | `20` | Seconds without frames before reconnecting. `0` disables it, and the minimum is `5`. |
@@ -221,7 +221,7 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 - Firma correttamente la richiesta: il percorso firmato contiene `entity=`, `url=` e `server=`, quindi Home Assistant non rifiuta il WebSocket.
 - Il **watchdog** riconnette da solo se per 20 secondi non arrivano fotogrammi.
 - Nel pop-up l'audio si spegne appena lo chiudi; lo stream resta collegato in silenzio per `standby` secondi (predefinito 30), così se lo riapri video e audio sono immediati. Con `standby: always` resta sempre collegato.
-- La scritta **LIVE** e l'orologio si spostano con `live_position` e `clock_position` (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `hidden`).
+- La scritta **LIVE** e l'orologio si spostano con `live_position` e `clock_position` (`top_left`, `top_center`, `top_right`, `bottom_left`, `bottom_center`, `bottom_right`, `hidden`).
 - Le frecce di rotazione possono stare sopra il video con `position: video_left` / `video_right`.
 - Ha il pulsante schermo intero in basso a destra; il pulsante audio è facoltativo.
 - I testi sono in italiano automaticamente se Home Assistant è in italiano, e si possono cambiare con `text:`.
@@ -233,7 +233,7 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 
 ### Installazione
 - **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/domotica-lab/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
-- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.2.1` di tipo *Modulo JavaScript*.
+- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.2.2` di tipo *Modulo JavaScript*.
 
 ### Configurazione
 Tutto si configura dalla **vista grafica**, pulsanti compresi: **Modifica dashboard → Aggiungi scheda → Citofono Card**. Puoi aggiungere, ordinare ed eliminare i pulsanti, e scegliere entità, icona, colore, lato, conferma, messaggio e azione. Le opzioni avanzate, go2rtc e i testi sono in sezioni richiudibili.
