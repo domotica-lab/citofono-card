@@ -273,11 +273,14 @@ test('success_status, appearance and buttons without entity', async page => {
     });
     const b = page.locator(btn(page, 0));
     assert.equal(await b.evaluate(el => el.disabled), false, 'no entity → always enabled');
-    assert.equal(await b.evaluate(el => el.style.getPropertyValue('--btn-background')), '#f5b640');
+    assert.equal(await b.evaluate(el => el.style.getPropertyValue('--btn-accent')), '#f5a623');
+    assert.ok(await b.evaluate(el => el.classList.contains('tinted')));
+    assert.equal(await page.locator('citofono-card >> .left .label').textContent(), 'Cancelletto', 'name under the button');
     assert.equal(await page.locator('citofono-card >> .talk').isHidden(), true, 'talk: false hides Talk');
     await b.click();
     assert.equal(await page.locator('citofono-card >> .status').textContent(), 'Apertura cancelletto…');
     assert.equal(await page.evaluate(() => window.__actions.length), 1);
+    assert.ok(await b.evaluate(el => el.classList.contains('done')), 'tick after the tap');
 });
 
 test('controls: below puts the buttons under the video', async page => {
@@ -373,9 +376,8 @@ test('streams only while visible (closed pop-up does not connect)', async page =
         popup.className = 'popup';
         popup.style.display = 'none';
         const card = document.createElement('citofono-card');
-        card.setConfig({entity: 'camera.citofono'});
+        card.setConfig({entity: 'camera.citofono', standby: 0.3});
         card.hass = window.makeHass({});
-        card.DISCONNECT_TIMEOUT = 300;
         popup.appendChild(card);
         document.body.appendChild(popup);
         window.card = card;
@@ -414,6 +416,75 @@ test('sound: forced mute is lifted at the first tap, audio button follows the re
     assert.equal((await state()).muted, true);
     await page.locator('citofono-card >> .audio').click();
     assert.equal((await state()).muted, false);
+});
+
+test('pop-up: muted at once when closed, reopening within standby does not reconnect', async page => {
+    await page.waitForFunction(() => window.__loaded === true);
+    await page.evaluate(() => {
+        document.querySelectorAll('citofono-card, .popup').forEach(el => el.remove());
+        window.__signed.length = 0;
+        window.__ws.length = 0;
+        const popup = document.createElement('div');
+        popup.className = 'popup';
+        const card = document.createElement('citofono-card');
+        card.setConfig({entity: 'camera.citofono', standby: 30});
+        card.hass = window.makeHass({});
+        popup.appendChild(card);
+        document.body.appendChild(popup);
+        window.card = card;
+    });
+    await page.waitForFunction(() => window.__ws.length === 1 && window.card.audible);
+    await page.mouse.click(5, 5); // user gesture
+    await page.waitForFunction(() => !window.card.video.muted);
+    // Slide the pop-up mostly out of the screen: sound off before it is fully gone.
+    await page.evaluate(() => { document.querySelector('.popup').style.transform = 'translateY(85vh)'; });
+    await page.waitForFunction(() => window.card.video.muted && window.card.inView);
+    await page.evaluate(() => { document.querySelector('.popup').style.display = 'none'; });
+    await page.waitForFunction(() => !window.card.inView);
+    await page.mouse.click(5, 5); // a tap elsewhere must not bring the sound back
+    assert.equal(await page.evaluate(() => window.card.video.muted), true);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.__ws[0].readyState), 1, 'stream kept in standby');
+    await page.evaluate(() => { const p = document.querySelector('.popup'); p.style.display = 'block'; p.style.transform = ''; });
+    await page.waitForFunction(() => !window.card.video.muted);
+    assert.equal(await page.evaluate(() => window.__ws.length), 1, 'no new connection on reopen');
+    await page.evaluate(() => document.querySelector('.popup').remove());
+});
+
+test('standby: always connects even while hidden', async page => {
+    await page.waitForFunction(() => window.__loaded === true);
+    await page.evaluate(() => {
+        document.querySelectorAll('citofono-card, .popup').forEach(el => el.remove());
+        window.__ws.length = 0;
+        const popup = document.createElement('div');
+        popup.className = 'popup';
+        popup.style.display = 'none';
+        const card = document.createElement('citofono-card');
+        card.setConfig({entity: 'camera.citofono', standby: 'always'});
+        card.hass = window.makeHass({});
+        popup.appendChild(card);
+        document.body.appendChild(popup);
+        window.card = card;
+    });
+    await page.waitForFunction(() => window.__ws.length === 1);
+    assert.equal(await page.evaluate(() => window.card.video.muted), true, 'hidden → muted');
+    await page.evaluate(() => document.querySelector('.popup').remove());
+});
+
+test('buttons on the video (video_left / video_right)', async page => {
+    await page.setViewportSize({width: 600, height: 800});
+    await mountCard(page, {entity: 'camera.citofono', controls: 'below', talk: false, buttons: [
+        {name: 'Sinistra', icon: 'mdi:chevron-left', position: 'video_left', tap_action: {action: 'none'}},
+        {name: 'Destra', icon: 'mdi:chevron-right', position: 'video_right', tap_action: {action: 'none'}},
+    ]});
+    const r = await page.evaluate(() => {
+        const q = s => window.card.shadowRoot.querySelector(s).getBoundingClientRect().toJSON();
+        return {stage: q('.stage'), l: q('[data-button="b0"]'), r: q('[data-button="b1"]'),
+            controls: getComputedStyle(window.card.shadowRoot.querySelector('.controls')).display};
+    });
+    assert.ok(r.l.left - r.stage.left < 20 && r.l.top > r.stage.top && r.l.bottom < r.stage.bottom, JSON.stringify(r));
+    assert.ok(r.stage.right - r.r.right < 20, JSON.stringify(r));
+    assert.equal(r.controls, 'none', 'empty panel hidden');
 });
 
 test('muted: true starts muted and stays muted', async page => {

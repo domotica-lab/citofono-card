@@ -44,7 +44,7 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 1. Download `citofono-card.js` from the [latest release](https://github.com/domotica-lab/citofono-card/releases/latest).
 2. Copy it to `config/www/citofono-card.js`.
 3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
-   - URL: `/local/citofono-card.js?v=1.1.0` (change `v` on every update to refresh caches)
+   - URL: `/local/citofono-card.js?v=1.2.0` (change `v` on every update to refresh caches)
    - Type: **JavaScript module**
 4. Reload the browser.
 
@@ -79,7 +79,8 @@ entity: camera.citofono
 | `mode` | string | `webrtc,mse,hls,mjpeg` | Playback technologies, tried in this order by VideoRTC. While talking, only `webrtc` is used. |
 | `media` | string | `video,audio` | Received media. The microphone is added automatically while talking. |
 | `poster_entity` | string | `entity` | Camera whose snapshot is shown while the stream connects. |
-| `title` | string | — | Text shown in the top-left corner. |
+| `title` | string | — | Header above the video, with an icon. No header when not set. |
+| `icon` | string | `mdi:doorbell-video` | Icon of the header. |
 | `aspect_ratio` | string/number | `16:9` | Video area ratio, e.g. `4:3`, `1.5`, or `auto` to fill the parent height. |
 | `fit` | `cover`/`contain` | `cover` | How the video fills the area. |
 | `controls` | `overlay`/`below` | `overlay` | Buttons over the bottom of the video, or in a row under it. |
@@ -87,6 +88,9 @@ entity: camera.citofono
 | `talk` | boolean | `true` | Show the Talk button. |
 | `audio_button` | boolean | `false` | Show an audio on/off button in the top-right corner. Without it, tapping the video turns the sound on. |
 | `fullscreen_button` | boolean | `true` | Show the full screen button in the bottom-right corner of the video (hidden where full screen is not supported). |
+| `labels` | boolean | `true` | Show the button names under the buttons. |
+| `clock` | boolean | `true` | Show the time in the top-right corner of the video while it plays. |
+| `standby` | number/`always` | `30` | Seconds the stream stays connected, silent, after the card is hidden (e.g. a closed pop-up). Reopening within this time is instant. `0` stops at once; `always` keeps it connected all the time (instant also at first open, uses more bandwidth). |
 | `watchdog` | number | `20` | Seconds without frames before reconnecting. `0` disables it, and the minimum is `5`. |
 | `confirm_timeout` | number | `3` | Seconds a button waits for the confirming second tap. |
 | `language` | string | HA language | Built-in texts: `en` or `it`. |
@@ -103,8 +107,8 @@ A button can be just an entity id (`- light.ingresso`) or an object:
 | `name` | string | friendly name | Tooltip and accessible label. |
 | `icon` | string | entity icon | Icon, e.g. `mdi:door`. |
 | `active_icon` | string | `icon` | Icon while the entity is active. |
-| `position` | `left`/`right` | `left` | Side of the Talk button. |
-| `appearance` | string | `default` | Colour preset: `default`, `primary`, `success`, `warning`, `alert`. |
+| `position` | `left`/`right`/`video_left`/`video_right` | `left` | Side of the Talk button, or on the left/right edge of the video (good for pan arrows). |
+| `appearance` | string | `default` | Colour preset: `default`, `primary`, `success`, `warning`, `alert` (tinted button with a coloured icon). |
 | `success_status` | string | — | Message shown for a few seconds after the action is sent. |
 | `tap_action` | action | see below | A standard Home Assistant [action](https://www.home-assistant.io/dashboards/actions/). |
 | `confirm` | boolean/string | `false` | Require a second tap within `confirm_timeout`. A string replaces the prompt text. |
@@ -137,7 +141,9 @@ text:
 ### Styling
 
 These CSS variables can be set with card-mod or a theme:
-- `--citofono-button-size` (default `60px`)
+- `--citofono-button-size` (default `58px`)
+- `--citofono-background` (default `#0f1115`)
+- `--citofono-accent` (header icon, default `#f5a623`)
 - `--citofono-gap`
 - `--citofono-talk-background`
 - `--citofono-hangup-background`
@@ -212,6 +218,8 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 - Riproduce il video tramite l'integrazione **WebRTC Camera** (AlexxIT), con ripiego automatico WebRTC → MSE → HLS → MJPEG.
 - Firma correttamente la richiesta: il percorso firmato contiene `entity=`, `url=` e `server=`, quindi Home Assistant non rifiuta il WebSocket.
 - Il **watchdog** riconnette da solo se per 20 secondi non arrivano fotogrammi.
+- Nel pop-up l'audio si spegne appena lo chiudi; lo stream resta collegato in silenzio per `standby` secondi (predefinito 30), così se lo riapri video e audio sono immediati. Con `standby: always` resta sempre collegato.
+- Le frecce di rotazione possono stare sopra il video con `position: video_left` / `video_right`.
 - Ha il pulsante schermo intero in basso a destra; il pulsante audio è facoltativo.
 - I testi sono in italiano automaticamente se Home Assistant è in italiano, e si possono cambiare con `text:`.
 
@@ -222,7 +230,7 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 
 ### Installazione
 - **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/domotica-lab/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
-- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.1.0` di tipo *Modulo JavaScript*.
+- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.2.0` di tipo *Modulo JavaScript*.
 
 ### Configurazione
 Tutto si configura dalla **vista grafica**, pulsanti compresi: **Modifica dashboard → Aggiungi scheda → Citofono Card**. Puoi aggiungere, ordinare ed eliminare i pulsanti, e scegliere entità, icona, colore, lato, conferma, messaggio e azione. Le opzioni avanzate, go2rtc e i testi sono in sezioni richiudibili.
