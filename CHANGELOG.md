@@ -4,6 +4,10 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.2.1
+
+- **LIVE badge and clock can be moved**: `live_position` and `clock_position` (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `hidden`), also in the visual editor.
+
 ## 1.2.0
 
 - **New look**, inspired by video doorbell apps: dark card, **LIVE** badge and clock on the video, spinner while connecting, round tinted buttons with their **name underneath**, a countdown ring while a button waits for the second tap, a ✓ after the action, messages as a pill over the video, optional header (`title`, `icon`).

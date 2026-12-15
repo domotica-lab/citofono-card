@@ -487,6 +487,21 @@ test('buttons on the video (video_left / video_right)', async page => {
     assert.equal(r.controls, 'none', 'empty panel hidden');
 });
 
+test('live_position and clock_position move the LIVE badge and the clock', async page => {
+    await page.setViewportSize({width: 600, height: 800});
+    await mountCard(page, {entity: 'camera.citofono', controls: 'below', live_position: 'bottom_left', clock_position: 'bottom_left', audio_button: true});
+    const parent = await page.evaluate(() => {
+        const r = window.card.shadowRoot;
+        return [...r.querySelector('.corner.bl').children].map(e => e.className.split(' ')[0]);
+    });
+    assert.deepEqual(parent, ['live', 'clock', 'tool'], 'LIVE, clock, then the audio button');
+    await mountCard(page, {entity: 'camera.citofono', live_position: 'hidden', clock_position: 'hidden'});
+    const info = await page.evaluate(() => ({nolive: window.card.shadowRoot.querySelector('.frame').classList.contains('nolive'), clock: window.card.config.clock}));
+    assert.deepEqual(info, {nolive: true, clock: false});
+    const bad = await page.evaluate(() => { try { window.card.setConfig({entity: 'camera.x', live_position: 'middle'}); return null; } catch (e) { return e.message; } });
+    assert.ok(bad);
+});
+
 test('muted: true starts muted and stays muted', async page => {
     await mountCard(page, {entity: 'camera.citofono', muted: true});
     await page.mouse.click(5, 5);

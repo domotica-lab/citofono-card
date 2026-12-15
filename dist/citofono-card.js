@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -21,6 +21,8 @@ const RETRY_DELAY_MS = 5000;
 const DONE_HOLD_MS = 1500;
 const DEFAULT_STANDBY = 30;
 const POSITIONS = ['left', 'right', 'video_left', 'video_right'];
+const CORNERS = ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'hidden'];
+const CORNER_CLASS = {top_left: 'tl', top_right: 'tr', bottom_left: 'bl', bottom_right: 'br'};
 
 const TEXTS = {
     en: {
@@ -111,7 +113,7 @@ const VideoRTC = await loadVideoRTC();
 
 const STRING_KEYS = [
     'entity', 'url', 'sub_entity', 'sub_url', 'server', 'mode', 'media', 'poster_entity',
-    'title', 'main_label', 'sub_label', 'fit', 'language', 'controls', 'icon',
+    'title', 'main_label', 'sub_label', 'fit', 'language', 'controls', 'icon', 'live_position', 'clock_position',
 ];
 const BOOL_KEYS = ['talk', 'muted', 'audio_button', 'fullscreen_button', 'labels', 'clock'];
 const CAMERA_RE = /^camera\.[a-z0-9_]+$/;
@@ -140,6 +142,9 @@ function normalizeConfig(input) {
     }
     if (config.fit && !['cover', 'contain'].includes(config.fit)) throw new Error('fit must be cover or contain.');
     if (config.controls && !['overlay', 'below'].includes(config.controls)) throw new Error('controls must be overlay or below.');
+    for (const key of ['live_position', 'clock_position']) {
+        if (config[key] && !CORNERS.includes(config[key])) throw new Error(`${key} must be one of ${CORNERS.join(', ')}.`);
+    }
 
     if (config.aspect_ratio !== undefined) {
         const ar = parseAspectRatio(config.aspect_ratio);
@@ -183,7 +188,9 @@ function normalizeConfig(input) {
     config.audio_button = config.audio_button === true;
     config.fullscreen_button = config.fullscreen_button !== false;
     config.labels = config.labels !== false;
-    config.clock = config.clock !== false;
+    config.clock = config.clock !== false && config.clock_position !== 'hidden';
+    config.live_position = config.live_position || 'top_left';
+    config.clock_position = config.clock_position || 'top_right';
     config.mode = config.mode || DEFAULT_MODE;
     config.media = config.media || DEFAULT_MEDIA;
     config.fit = config.fit || 'cover';
@@ -320,11 +327,6 @@ const TEMPLATE = `
         border: 1px solid rgba(255,255,255,.14);
         color: #fff;
     }
-    .top {
-        position: absolute; top: 12px; left: 12px; right: 12px;
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        pointer-events: none;
-    }
     .live {
         display: none; align-items: center; gap: 6px;
         padding: 4px 10px 4px 8px; border-radius: 999px;
@@ -335,7 +337,6 @@ const TEMPLATE = `
     .frame.is-talking .live { background: rgba(255,59,48,.85); border-color: transparent; }
     .frame.is-talking .dot { background: #fff; }
     .clock {
-        margin-left: auto;
         font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace;
         text-shadow: 0 1px 3px rgba(0,0,0,.8);
     }
@@ -365,10 +366,14 @@ const TEMPLATE = `
     .side.video_left { left: 10px; }
     .side.video_right { right: 10px; }
     .frame:not(.below) .side { top: 40%; }
-    .corner { position: absolute; bottom: 10px; display: flex; gap: 8px; z-index: 1; }
-    .corner.bl { left: 10px; }
-    .corner.br { right: 10px; }
-    .frame:not(.below) .corner { bottom: auto; top: 42px; }
+    .corner { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 1; pointer-events: none; }
+    .corner > button { pointer-events: auto; }
+    .corner.tl { top: 12px; left: 12px; }
+    .corner.tr { top: 12px; right: 12px; }
+    .corner.bl { bottom: 10px; left: 10px; }
+    .corner.br { bottom: 10px; right: 10px; }
+    .frame:not(.below) .corner.bl, .frame:not(.below) .corner.br { bottom: auto; top: 46px; }
+    .frame.nolive .live { display: none; }
     .tool {
         display: inline-flex; align-items: center; justify-content: center; gap: 6px;
         min-width: 36px; height: 36px; padding: 0 9px; border-radius: 11px;
@@ -476,10 +481,10 @@ const TEMPLATE = `
     <div class="stage">
         <div class="shade"></div>
         <div class="spinner"></div>
-        <div class="top">
-            <div class="live glass"><span class="dot"></span><span class="live-text"></span></div>
-            <div class="clock"></div>
-        </div>
+        <div class="live glass"><span class="dot"></span><span class="live-text"></span></div>
+        <div class="clock"></div>
+        <div class="corner tl"></div>
+        <div class="corner tr"></div>
         <div class="status" role="status" aria-live="polite"></div>
         <div class="side video_left"></div>
         <div class="side video_right"></div>
@@ -1195,6 +1200,7 @@ function defineCard(Base) {
             this.$('.title').textContent = this.config.title || '';
             this.$('.badge ha-icon').setAttribute('icon', this.config.icon || 'mdi:doorbell-video');
             this.$('.live-text').textContent = this.t('live');
+            this.placeBadges();
             this.$('.controls').setAttribute('aria-label', this.config.title || 'Intercom');
             frame.style.setProperty('--citofono-confirm-ms', `${this.config.confirm_timeout * 1000}ms`);
             this.updateLive();
@@ -1204,6 +1210,18 @@ function defineCard(Base) {
             this.updateTools();
             this.updatePoster();
             this.startWatchdog();
+        }
+
+        /** Put the LIVE badge and the clock in their corners (before the corner's buttons). */
+        placeBadges() {
+            const live = this.$('.live');
+            const clock = this.$('.clock');
+            const frame = this.$('.frame');
+            frame.classList.toggle('nolive', this.config.live_position === 'hidden');
+            const liveCorner = CORNER_CLASS[this.config.live_position] || 'tl';
+            const clockCorner = CORNER_CLASS[this.config.clock_position] || 'tr';
+            this.$(`.corner.${clockCorner}`).prepend(clock);
+            this.$(`.corner.${liveCorner}`).prepend(live); // same corner: LIVE first, then the clock
         }
 
         /* ---------- Action buttons ---------- */
@@ -1360,6 +1378,8 @@ const EDITOR_LABELS = {
         labels: 'Names under the buttons', clock: 'Clock on the video', standby: 'Keep the stream after hiding (s)',
         standby_help: 'Muted at once when hidden; reopening within this time is instant. 0 stops at once.',
         always_on: 'Always connected (instant, uses more bandwidth)', card_icon: 'Header icon',
+        live_position: 'LIVE badge', clock_position: 'Clock',
+        top_left: 'Top left', top_right: 'Top right', bottom_left: 'Bottom left', bottom_right: 'Bottom right', hidden: 'Hidden',
         default: 'Default', primary: 'Blue', success: 'Green', warning: 'Yellow', alert: 'Red',
         button: 'Button', yaml_hint: 'Add the buttons that open doors, gates or run scripts.',
         advanced: 'Advanced', texts: 'Texts', auto: 'Automatic', text_for: 'Text instead of',
@@ -1387,6 +1407,8 @@ const EDITOR_LABELS = {
         labels: 'Nomi sotto i pulsanti', clock: 'Orologio sul video', standby: 'Mantieni lo stream dopo la chiusura (s)',
         standby_help: "Audio muto appena si chiude; riaprendo entro questo tempo è immediato. 0 lo ferma subito.",
         always_on: 'Sempre connesso (immediato, usa più banda)', card_icon: 'Icona intestazione',
+        live_position: 'Scritta LIVE', clock_position: 'Orologio',
+        top_left: 'In alto a sinistra', top_right: 'In alto a destra', bottom_left: 'In basso a sinistra', bottom_right: 'In basso a destra', hidden: 'Nascosto',
         default: 'Predefinito', primary: 'Blu', success: 'Verde', warning: 'Giallo', alert: 'Rosso',
         button: 'Pulsante', yaml_hint: 'Aggiungi i pulsanti che aprono porte, cancelli o avviano script.',
         advanced: 'Avanzate', texts: 'Testi', auto: 'Automatico', text_for: 'Testo al posto di',
@@ -1459,7 +1481,12 @@ class CitofonoCardEditor extends HTMLElement {
                     {name: 'talk', selector: {boolean: {}}},
                     {name: 'fullscreen_button', selector: {boolean: {}}},
                     {name: 'labels', selector: {boolean: {}}},
-                    {name: 'clock', selector: {boolean: {}}},
+                ],
+            },
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'live_position', selector: {select: {mode: 'dropdown', options: this.options(CORNERS)}}},
+                    {name: 'clock_position', selector: {select: {mode: 'dropdown', options: this.options(CORNERS)}}},
                 ],
             },
             {
@@ -1599,12 +1626,13 @@ class CitofonoCardEditor extends HTMLElement {
         const {card_icon: icon, always_on: alwaysOn, ...rest} = value;
         const next = {...this._config, ...rest};
         if ('card_icon' in value) next.icon = icon;
+        if (next.clock_position && next.clock_position !== 'hidden') delete next.clock;
         if (alwaysOn) next.standby = 'always';
         else if (next.standby === 'always' || next.standby === undefined) next.standby = DEFAULT_STANDBY;
         const defaults = {
             fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
             language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3,
-            labels: true, clock: true, standby: DEFAULT_STANDBY,
+            labels: true, clock: true, standby: DEFAULT_STANDBY, live_position: 'top_left', clock_position: 'top_right',
         };
         if (isObject(next.text)) {
             next.text = Object.fromEntries(Object.entries(next.text).filter(([, v]) => typeof v === 'string' && v.trim()));
@@ -1671,9 +1699,11 @@ class CitofonoCardEditor extends HTMLElement {
 </div>`;
         const mainData = {
             fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
-            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3, labels: true, clock: true,
+            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3, labels: true,
+            live_position: 'top_left', clock_position: this._config.clock === false ? 'hidden' : 'top_right',
             ...this._config,
         };
+        delete mainData.clock;
         mainData.card_icon = this._config.icon;
         mainData.always_on = this._config.standby === 'always';
         mainData.standby = typeof this._config.standby === 'number' ? this._config.standby : DEFAULT_STANDBY;
