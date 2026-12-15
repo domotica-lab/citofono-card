@@ -10,8 +10,8 @@ cards:
   - type: custom:citofono-card
     entity: camera.citofono_main
     sub_entity: camera.citofono_sub
-    fit: contain
     controls: below
+    standby: 30          # reopening within 30 s is instant; "always" keeps it connected
     grid_options:
       columns: full
       rows: auto
@@ -40,7 +40,7 @@ cards:
             entity_id: cover.cancello
       - name: Gira a sinistra
         icon: mdi:chevron-left
-        position: right
+        position: video_left
         tap_action:
           action: perform-action
           perform_action: script.turn_on
@@ -48,7 +48,7 @@ cards:
             entity_id: script.camera_pan_left
       - name: Gira a destra
         icon: mdi:chevron-right
-        position: right
+        position: video_right
         tap_action:
           action: perform-action
           perform_action: script.turn_on

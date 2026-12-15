@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -18,6 +18,9 @@ const ACTION_COOLDOWN_MS = 1000;
 const TALK_COOLDOWN_MS = 800;
 const STATUS_HOLD_MS = 3500;
 const RETRY_DELAY_MS = 5000;
+const DONE_HOLD_MS = 1500;
+const DEFAULT_STANDBY = 30;
+const POSITIONS = ['left', 'right', 'video_left', 'video_right'];
 
 const TEXTS = {
     en: {
@@ -40,6 +43,8 @@ const TEXTS = {
         sub: 'Sub',
         switch_stream: 'Switch stream',
         confirm: 'Tap again to confirm',
+        confirm_short: 'Tap again',
+        live: 'LIVE',
         unavailable: 'Unavailable',
         missing_source: 'Set entity or url in the card configuration',
         missing_dependency: 'WebRTC Camera integration not found. Install AlexxIT/WebRTC.',
@@ -64,6 +69,8 @@ const TEXTS = {
         sub: 'Sub',
         switch_stream: 'Cambia flusso',
         confirm: 'Tocca di nuovo per confermare',
+        confirm_short: 'Tocca ancora',
+        live: 'LIVE',
         unavailable: 'Non disponibile',
         missing_source: 'Imposta entity o url nella configurazione',
         missing_dependency: 'Integrazione WebRTC Camera non trovata. Installa AlexxIT/WebRTC.',
@@ -104,9 +111,9 @@ const VideoRTC = await loadVideoRTC();
 
 const STRING_KEYS = [
     'entity', 'url', 'sub_entity', 'sub_url', 'server', 'mode', 'media', 'poster_entity',
-    'title', 'main_label', 'sub_label', 'fit', 'language', 'controls',
+    'title', 'main_label', 'sub_label', 'fit', 'language', 'controls', 'icon',
 ];
-const BOOL_KEYS = ['talk', 'muted', 'audio_button', 'fullscreen_button'];
+const BOOL_KEYS = ['talk', 'muted', 'audio_button', 'fullscreen_button', 'labels', 'clock'];
 const CAMERA_RE = /^camera\.[a-z0-9_]+$/;
 const ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
@@ -148,6 +155,11 @@ function normalizeConfig(input) {
     }
     if (config.watchdog > 0 && config.watchdog < 5) config.watchdog = 5;
 
+    if (config.standby === undefined) config.standby = DEFAULT_STANDBY;
+    if (config.standby !== 'always' && (typeof config.standby !== 'number' || !Number.isFinite(config.standby) || config.standby < 0)) {
+        throw new Error('standby must be a number of seconds or always.');
+    }
+
     if (config.confirm_timeout === undefined) config.confirm_timeout = 3;
     if (typeof config.confirm_timeout !== 'number' || !(config.confirm_timeout > 0)) {
         throw new Error('confirm_timeout must be a positive number of seconds.');
@@ -170,6 +182,8 @@ function normalizeConfig(input) {
     config.muted = config.muted === true;
     config.audio_button = config.audio_button === true;
     config.fullscreen_button = config.fullscreen_button !== false;
+    config.labels = config.labels !== false;
+    config.clock = config.clock !== false;
     config.mode = config.mode || DEFAULT_MODE;
     config.media = config.media || DEFAULT_MEDIA;
     config.fit = config.fit || 'cover';
@@ -201,8 +215,8 @@ function normalizeButton(input, index) {
     if (out.appearance !== undefined && !APPEARANCES[out.appearance]) {
         throw new Error(`${where}.appearance must be one of ${Object.keys(APPEARANCES).join(', ')}.`);
     }
-    if (out.position !== undefined && !['left', 'right'].includes(out.position)) {
-        throw new Error(`${where}.position must be left or right.`);
+    if (out.position !== undefined && !POSITIONS.includes(out.position)) {
+        throw new Error(`${where}.position must be one of ${POSITIONS.join(', ')}.`);
     }
     if (out.confirm !== undefined && typeof out.confirm !== 'boolean' && typeof out.confirm !== 'string') {
         throw new Error(`${where}.confirm must be true, false or a text.`);
@@ -220,19 +234,17 @@ function normalizeButton(input, index) {
     out.tap_action = out.tap_action ? {...out.tap_action} : defaultTapAction(out.entity);
     out.active_states = out.active_states || DEFAULT_ACTIVE_STATES;
     out.disabled_states = out.disabled_states || [];
-    const preset = APPEARANCES[out.appearance] || {};
-    out.color = out.color || preset.color;
-    out.background = out.background || preset.background;
+    out.accent = (APPEARANCES[out.appearance] || {}).accent;
     return out;
 }
 
 // Ready-made colour sets for action buttons.
 const APPEARANCES = {
     default: {},
-    primary: {color: '#ffffff', background: '#1f6feb'},
-    success: {color: '#ffffff', background: '#159447'},
-    warning: {color: '#07111f', background: '#f5b640'},
-    alert: {color: '#ffffff', background: '#b4552f'},
+    primary: {accent: '#3b8cff'},
+    success: {accent: '#34c759'},
+    warning: {accent: '#f5a623'},
+    alert: {accent: '#ff453a'},
 };
 
 const PRESS_SERVICES = {
@@ -256,117 +268,232 @@ function defaultTapAction(entity) {
 const TEMPLATE = `
 <style>
     :host { display: block; }
-    ha-card { overflow: hidden; position: relative; height: 100%; }
-    .stage {
-        position: relative;
-        width: 100%;
-        aspect-ratio: var(--citofono-aspect-ratio, 16 / 9);
-        background: #000;
-        overflow: hidden;
+    ha-card {
+        display: block;
+        overflow: hidden; position: relative; height: 100%;
+        container-type: inline-size;
+        background: var(--citofono-background, #0f1115);
+        color: #fff;
+        border-radius: var(--ha-card-border-radius, 20px);
+        font-family: var(--ha-font-family-body, Roboto, sans-serif);
     }
     .frame { position: relative; display: flex; flex-direction: column; height: 100%; }
+    .frame:fullscreen, .frame:-webkit-full-screen { width: 100vw; height: 100vh; background: #000; }
+    .frame:fullscreen .stage, .frame:-webkit-full-screen .stage { aspect-ratio: auto; flex: 1; }
+    .frame:fullscreen .head, .frame:-webkit-full-screen .head { display: none; }
+
+    /* Header */
+    .head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px; }
+    .head[hidden] { display: none; }
+    .badge {
+        flex: none; width: 38px; height: 38px; border-radius: 50%;
+        display: grid; place-items: center;
+        background: color-mix(in srgb, var(--citofono-accent, #f5a623) 16%, transparent);
+        color: var(--citofono-accent, #f5a623);
+    }
+    .badge ha-icon { --mdc-icon-size: 21px; }
+    .title { font-weight: 600; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Video */
+    .stage {
+        position: relative; width: 100%;
+        aspect-ratio: var(--citofono-aspect-ratio, 16 / 9);
+        background: #000; overflow: hidden;
+    }
     .frame.fill .stage { aspect-ratio: auto; flex: 1; min-height: 240px; }
-    .frame:fullscreen { width: 100vw; height: 100vh; background: #000; }
-    .frame:-webkit-full-screen { width: 100vw; height: 100vh; background: #000; }
-    .frame:fullscreen .stage { aspect-ratio: auto; flex: 1; }
-    .frame:-webkit-full-screen .stage { aspect-ratio: auto; flex: 1; }
     video {
         position: absolute; inset: 0;
         display: block; width: 100%; height: 100%;
         object-fit: var(--citofono-fit, cover);
         background: #000;
+        transition: filter .3s ease;
     }
+    .frame.is-loading video { filter: blur(3px) brightness(.65); }
     .shade {
         position: absolute; inset: 0; pointer-events: none;
-        background: linear-gradient(to bottom, rgba(0,0,0,.45), transparent 22%, transparent 62%, rgba(0,0,0,.55));
+        background: linear-gradient(to bottom, rgba(0,0,0,.5), transparent 26%, transparent 70%, rgba(0,0,0,.5));
+    }
+    .frame:not(.below) .shade { background: linear-gradient(to bottom, rgba(0,0,0,.5), transparent 26%, transparent 45%, rgba(0,0,0,.8)); }
+    .glass {
+        background: rgba(20,22,26,.45);
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        border: 1px solid rgba(255,255,255,.14);
+        color: #fff;
     }
     .top {
-        position: absolute; top: 0; left: 0; right: 0;
-        display: flex; align-items: flex-start; gap: 8px; padding: 12px;
-        color: #fff; font-family: var(--ha-font-family-body, sans-serif);
+        position: absolute; top: 12px; left: 12px; right: 12px;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        pointer-events: none;
     }
-    .info { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
-    .title { font-weight: 500; font-size: 16px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
-    .title:empty { display: none; }
+    .live {
+        display: none; align-items: center; gap: 6px;
+        padding: 4px 10px 4px 8px; border-radius: 999px;
+        font-size: 12px; font-weight: 700; letter-spacing: .8px;
+    }
+    .frame.is-live .live { display: inline-flex; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; animation: blink 2s ease-in-out infinite; }
+    .frame.is-talking .live { background: rgba(255,59,48,.85); border-color: transparent; }
+    .frame.is-talking .dot { background: #fff; }
+    .clock {
+        margin-left: auto;
+        font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+        text-shadow: 0 1px 3px rgba(0,0,0,.8);
+    }
+    .clock:empty, .frame:not(.is-live) .clock { display: none; }
     .status {
-        align-self: flex-start; max-width: 100%;
-        padding: 5px 10px; border-radius: 8px;
-        background: rgba(18,20,24,.72); font-size: 13px;
+        position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+        max-width: calc(100% - 24px); z-index: 2;
+        padding: 6px 14px; border-radius: 999px;
+        background: rgba(20,22,26,.8);
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        font-size: 13px; font-weight: 500; text-align: center;
         overflow-wrap: anywhere;
+        animation: drop .2s ease-out;
     }
+    .status.note { background: var(--citofono-accent, #f5a623); color: #1a1204; }
     .status:empty { display: none; }
-    .tools { display: flex; gap: 6px; }
-    .fullscreen { position: absolute; right: 12px; bottom: 12px; z-index: 1; }
-    .frame:not(.below) .fullscreen { bottom: calc(var(--citofono-button-size, 60px) + 36px); }
+    .spinner {
+        position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px;
+        border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff;
+        animation: spin .9s linear infinite; display: none; pointer-events: none;
+    }
+    .frame.is-loading .spinner { display: block; }
+    .side {
+        position: absolute; top: 50%; transform: translateY(-50%);
+        display: flex; flex-direction: column; gap: 10px; z-index: 1;
+    }
+    .side.video_left { left: 10px; }
+    .side.video_right { right: 10px; }
+    .frame:not(.below) .side { top: 40%; }
+    .corner { position: absolute; bottom: 10px; display: flex; gap: 8px; z-index: 1; }
+    .corner.bl { left: 10px; }
+    .corner.br { right: 10px; }
+    .frame:not(.below) .corner { bottom: auto; top: 42px; }
     .tool {
         display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-        min-width: 40px; height: 40px; padding: 0 10px;
-        border: 1px solid rgba(255,255,255,.18); border-radius: 10px;
-        background: rgba(18,20,24,.72); color: #fff; font: inherit; font-size: 13px;
-        cursor: pointer;
+        min-width: 36px; height: 36px; padding: 0 9px; border-radius: 11px;
+        font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .tool ha-icon { --mdc-icon-size: 20px; }
-    .tool[hidden], .action[hidden] { display: none; }
+    .stream ha-icon { display: none; }
+    .tool[hidden], .action[hidden], .item[hidden] { display: none; }
+
+    /* Buttons */
     .controls {
-        position: absolute; left: 0; right: 0; bottom: 0;
-        display: flex; justify-content: center; align-items: center;
-        gap: var(--citofono-gap, 14px); padding: 12px; flex-wrap: wrap;
+        display: flex; justify-content: space-evenly; align-items: flex-start;
+        gap: var(--citofono-gap, 8px); padding: 18px 10px 18px; flex-wrap: wrap;
     }
-    .frame.below .controls { position: static; }
-    .frame.below .shade { background: linear-gradient(to bottom, rgba(0,0,0,.45), transparent 22%); }
+    .frame:not(.below) .controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 10px; }
     .controls:not(:has(.action:not([hidden]))) { display: none; }
     .group { display: contents; }
+    .item {
+        display: flex; flex-direction: column; align-items: center; gap: 8px;
+        width: calc(var(--citofono-button-size, 58px) + 22px);
+    }
+    .label {
+        font-size: 12px; line-height: 1.25; color: #c9ced6; text-align: center;
+        overflow-wrap: anywhere; transition: color .15s ease;
+    }
+    .frame:not(.below) .label { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+    .frame.nolabels .label { display: none; }
+    .item:has(.confirming) .label { color: var(--warning-color, #f5a623); }
+    .item:has(:disabled) .label { opacity: .5; }
     .action {
         --fg: var(--btn-color, #fff);
-        --bg: var(--btn-background, rgba(18,20,24,.72));
+        --bg: var(--btn-background, rgba(255,255,255,.09));
+        --edge: transparent;
+        position: relative;
         display: grid; place-items: center;
-        width: var(--citofono-button-size, 60px); height: var(--citofono-button-size, 60px);
-        padding: 0; border-radius: 50%;
-        border: 1px solid rgba(255,255,255,.22);
+        width: var(--citofono-button-size, 58px); height: var(--citofono-button-size, 58px);
+        padding: 0; border: 0; border-radius: 50%;
         background: var(--bg); color: var(--fg);
-        box-shadow: 0 3px 10px rgba(0,0,0,.3);
-        cursor: pointer; transition: transform .12s ease, background .15s ease;
+        box-shadow: inset 0 0 0 1.5px var(--edge);
+        cursor: pointer; transition: transform .12s ease, background .2s ease, color .2s ease, box-shadow .2s ease;
+        -webkit-tap-highlight-color: transparent;
     }
-    .action ha-icon { --mdc-icon-size: calc(var(--citofono-button-size, 60px) * .45); }
-    .action:active:not(:disabled) { transform: scale(.96); }
+    .frame:not(.below) .action:not(.tinted) { --bg: var(--btn-background, rgba(255,255,255,.16)); }
+    .frame:not(.below) .action { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    .action.tinted {
+        --fg: var(--btn-color, var(--btn-accent));
+        --bg: var(--btn-background, color-mix(in srgb, var(--btn-accent) 16%, transparent));
+        --edge: color-mix(in srgb, var(--btn-accent) 55%, transparent);
+    }
+    .action ha-icon { --mdc-icon-size: calc(var(--citofono-button-size, 58px) * .45); }
+    .action:active:not(:disabled) { transform: scale(.93); }
     .action.active {
-        --fg: var(--btn-active-color, #fff);
-        --bg: var(--btn-active-background, var(--state-active-color, #f59e0b));
+        --fg: var(--btn-active-color, #1a1204);
+        --bg: var(--btn-active-background, var(--btn-accent, var(--state-active-color, #f5a623)));
+        --edge: transparent;
     }
-    .action.confirming {
-        --bg: var(--warning-color, #f5b640); --fg: #111;
-        animation: pulse 1s ease-in-out infinite;
+    .action.confirming { --edge: transparent; }
+    .action.done { --fg: #fff; --bg: #34c759; --edge: transparent; }
+    .action:disabled { opacity: .4; cursor: not-allowed; }
+    .ring {
+        position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px);
+        transform: rotate(-90deg); pointer-events: none; display: none; overflow: visible;
     }
-    .action:disabled { opacity: .45; cursor: not-allowed; }
-    .talk { --bg: var(--citofono-talk-background, #159447); }
-    .talk.active { --bg: var(--citofono-hangup-background, #d43d32); --fg: #fff; }
-    .talk.busy { --bg: var(--warning-color, #f5b640); --fg: #111; }
-    .talk.insecure { opacity: .6; }
-    button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
-    @keyframes pulse { 50% { transform: scale(1.06); } }
-    @media (prefers-reduced-motion: reduce) { .action { transition: none; } .action.confirming { animation: none; } }
-    @container (max-width: 400px) { .controls { --citofono-button-size: 52px; --citofono-gap: 10px; } }
-    ha-card { container-type: inline-size; }
+    .ring circle { fill: none; stroke: var(--warning-color, #f5a623); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100 100; }
+    .confirming .ring { display: block; }
+    .confirming .ring circle { animation: drain var(--citofono-confirm-ms, 3000ms) linear forwards; }
+    .action.ptz { width: 42px; height: 42px; border: 1px solid rgba(255,255,255,.14); }
+    .action.ptz:not(.tinted) {
+        --bg: var(--btn-background, rgba(20,22,26,.45));
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    }
+    .action.ptz ha-icon { --mdc-icon-size: 24px; }
+    .action.ptz .ring { inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); }
+    .talk { --btn-accent: var(--citofono-talk-background, #34c759); }
+    .talk.active { --bg: var(--citofono-hangup-background, #ff3b30); --fg: #fff; --edge: transparent; }
+    .talk.active::before, .talk.active::after {
+        content: ''; position: absolute; inset: 0; border-radius: 50%;
+        border: 2px solid var(--citofono-hangup-background, #ff3b30);
+        animation: ripple 1.8s ease-out infinite; pointer-events: none;
+    }
+    .talk.active::after { animation-delay: .9s; }
+    .talk.busy { --bg: rgba(245,166,35,.2); --fg: #f5a623; --edge: #f5a623; }
+    .talk.insecure { opacity: .55; }
+    button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 3px; }
+    @keyframes blink { 50% { opacity: .35; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes drain { to { stroke-dashoffset: 100; } }
+    @keyframes ripple { from { transform: scale(1); opacity: .8; } to { transform: scale(1.6); opacity: 0; } }
+    @keyframes drop { from { opacity: 0; transform: translate(-50%, -6px); } }
+    @media (prefers-reduced-motion: reduce) {
+        .action, video { transition: none; }
+        .dot, .talk.active::before, .talk.active::after, .status { animation: none; }
+    }
+    @container (max-width: 400px) {
+        .controls { --citofono-button-size: 52px; --citofono-gap: 4px; padding-left: 4px; padding-right: 4px; }
+        .label { font-size: 11px; }
+    }
 </style>
 <ha-card>
   <div class="frame">
+    <div class="head" hidden>
+        <div class="badge"><ha-icon></ha-icon></div>
+        <div class="title"></div>
+    </div>
     <div class="stage">
         <div class="shade"></div>
-        <button class="tool fullscreen" type="button" hidden><ha-icon></ha-icon></button>
+        <div class="spinner"></div>
         <div class="top">
-            <div class="info">
-                <div class="title"></div>
-                <div class="status" role="status" aria-live="polite"></div>
-            </div>
-            <div class="tools">
-                <button class="tool stream" type="button" hidden><ha-icon icon="mdi:video-switch"></ha-icon><span class="stream-label"></span></button>
-                <button class="tool audio" type="button" hidden><ha-icon></ha-icon></button>
-            </div>
+            <div class="live glass"><span class="dot"></span><span class="live-text"></span></div>
+            <div class="clock"></div>
+        </div>
+        <div class="status" role="status" aria-live="polite"></div>
+        <div class="side video_left"></div>
+        <div class="side video_right"></div>
+        <div class="corner bl">
+            <button class="tool glass audio" type="button" hidden><ha-icon></ha-icon></button>
+        </div>
+        <div class="corner br">
+            <button class="tool glass stream" type="button" hidden><ha-icon icon="mdi:video-switch"></ha-icon><span class="stream-label"></span></button>
+            <button class="tool glass fullscreen" type="button" hidden><ha-icon></ha-icon></button>
         </div>
     </div>
     <div class="controls" role="group">
         <div class="group left"></div>
-        <button class="action talk" type="button" hidden><ha-icon></ha-icon></button>
+        <div class="item talk-item"><button class="action tinted talk" type="button" hidden><ha-icon></ha-icon><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="17" pathLength="100"/></svg></button><span class="label talk-label"></span></div>
         <div class="group right"></div>
     </div>
   </div>
@@ -407,7 +534,9 @@ function defineCard(Base) {
             // VideoRTC's own visibility observer is replaced by ours (see observeVisibility).
             this.visibilityThreshold = 0;
             this.inView = !('IntersectionObserver' in window);
+            this.audible = this.inView;
             this.observer = null;
+            this.doneTimers = new Map();
             this.hideTID = 0;
             this.soundWanted = true;
             this.gestureArmed = false;
@@ -573,32 +702,70 @@ function defineCard(Base) {
          * Stream only while the card is on screen. A Bubble Card pop-up keeps its
          * cards in the page while closed: starting there would waste bandwidth and,
          * with no user gesture yet, the browser would force the audio to mute.
+         *
+         * Sound follows visibility at once (muted as soon as less than half the card
+         * is on screen, e.g. while a pop-up slides away). The connection stays open,
+         * silent, for `standby` seconds so that reopening is instant.
          */
         observeVisibility() {
             if (this.observer || !('IntersectionObserver' in window)) return;
             this.inView = false;
+            this.audible = false;
             this.observer = new IntersectionObserver(entries => {
-                const visible = entries[entries.length - 1].isIntersecting;
-                if (visible === this.inView) return;
-                this.inView = visible;
-                if (visible) {
-                    clearTimeout(this.hideTID);
-                    this.hideTID = 0;
-                    this.lastProgress = Date.now();
-                    this.onconnect();
+                const entry = entries[entries.length - 1];
+                const visible = entry.isIntersecting;
+                const rootHeight = entry.rootBounds?.height || window.innerHeight || 1;
+                const audible = visible
+                    && (entry.intersectionRatio >= 0.5 || entry.intersectionRect.height >= rootHeight * 0.5);
+                if (visible !== this.inView) {
+                    this.inView = visible;
+                    this.audible = audible;
+                    if (visible) this.onShown();
+                    else this.onHidden();
+                } else if (audible !== this.audible) {
+                    this.audible = audible;
                     this.applySound();
-                } else if (!this.hideTID) {
-                    this.hideTID = setTimeout(() => {
-                        this.hideTID = 0;
-                        if (this.inView) return;
-                        if (this.talking) this.setTalking(false);
-                        this.clearTimers();
-                        this.ondisconnect();
-                        this.setStatus('');
-                    }, this.DISCONNECT_TIMEOUT || 5000);
                 }
-            });
+            }, {threshold: [0, 0.25, 0.5, 0.75, 1]});
             this.observer.observe(this);
+        }
+
+        alwaysOn() {
+            return this.config?.standby === 'always';
+        }
+
+        onShown() {
+            clearTimeout(this.hideTID);
+            this.hideTID = 0;
+            this.lastProgress = Date.now();
+            if (!this.onconnect() && (this.ws || this.pc) && this.video?.paused) this.video.play().catch(() => {});
+            this.applySound();
+        }
+
+        onHidden() {
+            this.applySound(); // silent at once
+            if (this.talking) {
+                // Never keep the microphone open on a card that is not shown.
+                this.setTalking(false);
+                this.stopStream();
+                return;
+            }
+            if (this.alwaysOn() || this.hideTID) return;
+            const ms = (this.config?.standby ?? DEFAULT_STANDBY) * 1000;
+            if (!ms) {
+                this.stopStream();
+                return;
+            }
+            this.hideTID = setTimeout(() => {
+                this.hideTID = 0;
+                if (!this.inView) this.stopStream();
+            }, ms);
+        }
+
+        stopStream() {
+            this.clearTimers();
+            this.ondisconnect();
+            this.setStatus('');
         }
 
         unobserveVisibility() {
@@ -626,7 +793,7 @@ function defineCard(Base) {
 
         onconnect() {
             if (!this.config || !this._hass || !this.video) return false;
-            if (!this.isConnected || document.hidden || !this.inView) return false;
+            if (!this.isConnected || document.hidden || (!this.inView && !this.alwaysOn())) return false;
             if (this.ws || this.pc || this.signing) return false;
 
             const params = this.streamParams();
@@ -640,7 +807,8 @@ function defineCard(Base) {
             const generation = ++this.generation;
             this.signing = true;
             this.lastProgress = Date.now();
-            if (!this.playingSince) this.setStatus(this.talking ? this.t('talk_starting') : this.t('connecting'));
+            if (!this.playingSince && this.talking) this.setStatus(this.t('talk_starting'));
+            this.updateLive();
 
             this.signPath(params).then(path => {
                 if (generation !== this.generation) return;
@@ -650,6 +818,7 @@ function defineCard(Base) {
             }).catch(err => {
                 if (generation !== this.generation) return;
                 this.signing = false;
+                this.updateLive();
                 console.warn(`[${CARD_TYPE}] auth/sign_path failed`, err);
                 this.setStatus(this.t('error'), STATUS_HOLD_MS);
                 this.retryTID = setTimeout(() => {
@@ -665,6 +834,18 @@ function defineCard(Base) {
             this.signing = false;
             this.playingSince = 0;
             super.ondisconnect();
+            this.updateLive();
+        }
+
+        /** Frame classes: spinner while connecting, LIVE badge while playing. */
+        updateLive() {
+            if (!this.shadowRoot) return;
+            const frame = this.$('.frame');
+            const live = !!this.playingSince;
+            frame.classList.toggle('is-live', live);
+            frame.classList.toggle('is-loading', !live && !!(this.signing || this.ws || this.pc));
+            frame.classList.toggle('is-talking', this.talking && live);
+            if (!live) this.$('.clock').textContent = '';
         }
 
         onopen() {
@@ -717,6 +898,8 @@ function defineCard(Base) {
             this.talkBusy = false;
             this.setStatus(this.talking ? this.t('talking') : '');
             this.updateTalk();
+            this.updateLive();
+            this.updateClock();
             this.applySound();
         }
 
@@ -726,7 +909,7 @@ function defineCard(Base) {
         applySound() {
             const video = this.video;
             if (!video) return;
-            if (!this.soundWanted && !this.talking) {
+            if ((!this.soundWanted && !this.talking) || (!this.audible && !this.talking)) {
                 video.muted = true;
             } else if (video.muted) {
                 if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
@@ -762,6 +945,7 @@ function defineCard(Base) {
             const handler = ev => {
                 // The audio button handles its own tap.
                 if (ev.composedPath?.().includes(this.shadowRoot?.querySelector('.audio'))) return;
+                if (!this.audible) return; // card not on screen: keep waiting
                 const video = this.video;
                 if (!video || !video.muted || !(this.soundWanted || this.talking)) {
                     stop();
@@ -794,8 +978,23 @@ function defineCard(Base) {
 
         startWatchdog() {
             this.stopWatchdog();
-            if (!this.config?.watchdog) return;
-            this.watchdogTID = setInterval(() => this.checkWatchdog(), 1000);
+            if (!this.config) return;
+            this.watchdogTID = setInterval(() => {
+                this.updateClock();
+                this.checkWatchdog();
+            }, 1000);
+        }
+
+        updateClock() {
+            if (!this.shadowRoot || !this.config?.clock || !this.playingSince || !this.inView) return;
+            const lang = this._hass?.locale?.language || this._hass?.language || undefined;
+            let text;
+            try {
+                text = new Date().toLocaleTimeString(lang, {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+            } catch (e) {
+                text = new Date().toLocaleTimeString();
+            }
+            this.$('.clock').textContent = text;
         }
 
         stopWatchdog() {
@@ -804,7 +1003,8 @@ function defineCard(Base) {
         }
 
         checkWatchdog() {
-            if (!this.config?.watchdog || !this._hass || !this.isConnected || document.hidden || !this.inView) return;
+            if (!this.config?.watchdog || !this._hass || !this.isConnected || document.hidden) return;
+            if (!this.inView && !this.alwaysOn()) return;
             if (!this.lastProgress) return;
             if (Date.now() - this.lastProgress < this.config.watchdog * 1000) return;
             console.info(`[${CARD_TYPE}] watchdog: no video for ${this.config.watchdog}s, reconnecting`);
@@ -836,11 +1036,13 @@ function defineCard(Base) {
 
         /* ---------- Status ---------- */
 
-        setStatus(text, holdMs = 0) {
+        setStatus(text, holdMs = 0, note = false) {
             if (!this.shadowRoot) return;
             clearTimeout(this.statusTID);
             this.statusTID = 0;
-            this.$('.status').textContent = text || '';
+            const el = this.$('.status');
+            el.textContent = text || '';
+            el.classList.toggle('note', !!(text && note));
             if (text && holdMs) {
                 this.statusTID = setTimeout(() => {
                     this.statusTID = 0;
@@ -878,6 +1080,7 @@ function defineCard(Base) {
             if (!this.talking) this.talkBusy = false;
             this.applyMode();
             this.updateTalk();
+            this.updateLive();
         }
 
         onMicrophoneError(err) {
@@ -894,6 +1097,7 @@ function defineCard(Base) {
             if (!this.shadowRoot || !this.config) return;
             const btn = this.$('.talk');
             btn.hidden = !this.config.talk;
+            this.$('.talk-item').hidden = !this.config.talk;
             btn.classList.toggle('active', this.talking);
             btn.classList.toggle('busy', this.talkBusy);
             btn.classList.toggle('insecure', !this.canTalk());
@@ -902,6 +1106,7 @@ function defineCard(Base) {
             btn.setAttribute('aria-label', label);
             btn.setAttribute('aria-pressed', String(this.talking));
             btn.firstElementChild.setAttribute('icon', this.talking ? 'mdi:phone-hangup' : 'mdi:microphone');
+            this.$('.talk-label').textContent = this.talking ? this.t('hang_up') : this.t('talk');
         }
 
         /* ---------- Tools: audio, fullscreen, stream ---------- */
@@ -985,8 +1190,14 @@ function defineCard(Base) {
             const stage = this.$('.stage');
             stage.style.setProperty('--citofono-aspect-ratio', this.config.aspect_ratio);
             stage.style.setProperty('--citofono-fit', this.config.fit);
+            frame.classList.toggle('nolabels', !this.config.labels);
+            this.$('.head').hidden = !this.config.title;
             this.$('.title').textContent = this.config.title || '';
+            this.$('.badge ha-icon').setAttribute('icon', this.config.icon || 'mdi:doorbell-video');
+            this.$('.live-text').textContent = this.t('live');
             this.$('.controls').setAttribute('aria-label', this.config.title || 'Intercom');
+            frame.style.setProperty('--citofono-confirm-ms', `${this.config.confirm_timeout * 1000}ms`);
+            this.updateLive();
             if (this.video) this.applySound();
             this.renderButtons();
             this.updateTalk();
@@ -1000,23 +1211,36 @@ function defineCard(Base) {
         renderButtons() {
             for (const t of this.confirmTimers.values()) clearTimeout(t);
             this.confirmTimers.clear();
+            for (const t of this.doneTimers.values()) clearTimeout(t);
+            this.doneTimers.clear();
             this.buttonEls.clear();
-            const groups = {left: [], right: []};
+            const groups = {left: [], right: [], video_left: [], video_right: []};
             for (const cfg of this.config.buttons) {
+                const onVideo = cfg.position.startsWith('video_');
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = 'action';
+                btn.className = onVideo ? 'action ptz' : 'action';
+                btn.classList.toggle('tinted', !!cfg.accent);
                 btn.dataset.button = cfg.id;
                 btn.appendChild(document.createElement('ha-icon'));
+                btn.insertAdjacentHTML('beforeend', RING);
                 btn.addEventListener('click', ev => {
                     ev.stopPropagation();
                     this.onButtonTap(cfg, btn);
                 });
-                this.buttonEls.set(cfg.id, {cfg, btn});
-                groups[cfg.position].push(btn);
+                let label = null;
+                let el = btn;
+                if (!onVideo) {
+                    el = document.createElement('div');
+                    el.className = 'item';
+                    label = document.createElement('span');
+                    label.className = 'label';
+                    el.append(btn, label);
+                }
+                this.buttonEls.set(cfg.id, {cfg, btn, label});
+                groups[cfg.position].push(el);
             }
-            this.$('.left').replaceChildren(...groups.left);
-            this.$('.right').replaceChildren(...groups.right);
+            for (const [group, els] of Object.entries(groups)) this.$(`.${group}`).replaceChildren(...els);
             this.updateButtons();
         }
 
@@ -1031,15 +1255,19 @@ function defineCard(Base) {
 
         updateButtons() {
             if (!this.shadowRoot || !this.config) return;
-            for (const {cfg, btn} of this.buttonEls.values()) {
+            for (const {cfg, btn, label: labelEl} of this.buttonEls.values()) {
                 const {available, active, blocked, stateObj} = this.buttonState(cfg);
                 const confirming = this.confirmTimers.has(cfg.id);
+                const done = this.doneTimers.has(cfg.id);
                 const name = cfg.name || stateObj?.attributes?.friendly_name || cfg.entity || '';
-                const icon = (active && cfg.active_icon) || cfg.icon || stateObj?.attributes?.icon || 'mdi:gesture-tap-button';
+                const icon = done ? 'mdi:check'
+                    : (active && cfg.active_icon) || cfg.icon || stateObj?.attributes?.icon || 'mdi:gesture-tap-button';
 
                 btn.disabled = !available || blocked || cfg.disabled === true;
                 btn.classList.toggle('active', active);
                 btn.classList.toggle('confirming', confirming && available);
+                btn.classList.toggle('done', done);
+                if (labelEl) labelEl.textContent = confirming && available ? this.t('confirm_short') : name;
                 btn.dataset.state = stateObj?.state ?? '';
                 if (btn.firstElementChild.getAttribute('icon') !== icon) btn.firstElementChild.setAttribute('icon', icon);
 
@@ -1052,6 +1280,7 @@ function defineCard(Base) {
                 setVar(btn, '--btn-background', cfg.background);
                 setVar(btn, '--btn-active-color', cfg.active_color);
                 setVar(btn, '--btn-active-background', cfg.active_background);
+                setVar(btn, '--btn-accent', cfg.accent);
             }
         }
 
@@ -1084,7 +1313,13 @@ function defineCard(Base) {
             this.cooldowns.set(cfg.id, setTimeout(() => this.cooldowns.delete(cfg.id), ACTION_COOLDOWN_MS));
             this.updateButtons();
             this.fireAction(cfg);
-            if (cfg.success_status) this.setStatus(cfg.success_status, STATUS_HOLD_MS);
+            clearTimeout(this.doneTimers.get(cfg.id));
+            this.doneTimers.set(cfg.id, setTimeout(() => {
+                this.doneTimers.delete(cfg.id);
+                this.updateButtons();
+            }, DONE_HOLD_MS));
+            this.updateButtons();
+            if (cfg.success_status) this.setStatus(cfg.success_status, STATUS_HOLD_MS, true);
         }
 
         fireAction(cfg) {
@@ -1098,6 +1333,8 @@ function defineCard(Base) {
         }
     };
 }
+
+const RING = '<svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="17" pathLength="100"/></svg>';
 
 function setVar(el, name, value) {
     if (value) el.style.setProperty(name, value);
@@ -1119,7 +1356,10 @@ const EDITOR_LABELS = {
         confirm: 'Ask for a second tap', success_status: 'Message after tap', tap_action: 'Tap action',
         buttons: 'Buttons', add: 'Add button', remove: 'Remove', up: 'Move up', down: 'Move down',
         cover: 'Fill (crop)', contain: 'Whole image', overlay: 'Over the video', below: 'Below the video',
-        left: 'Left of Talk', right: 'Right of Talk',
+        left: 'Left of Talk', right: 'Right of Talk', video_left: 'On the video, left', video_right: 'On the video, right',
+        labels: 'Names under the buttons', clock: 'Clock on the video', standby: 'Keep the stream after hiding (s)',
+        standby_help: 'Muted at once when hidden; reopening within this time is instant. 0 stops at once.',
+        always_on: 'Always connected (instant, uses more bandwidth)', card_icon: 'Header icon',
         default: 'Default', primary: 'Blue', success: 'Green', warning: 'Yellow', alert: 'Red',
         button: 'Button', yaml_hint: 'Add the buttons that open doors, gates or run scripts.',
         advanced: 'Advanced', texts: 'Texts', auto: 'Automatic', text_for: 'Text instead of',
@@ -1143,7 +1383,10 @@ const EDITOR_LABELS = {
         confirm: 'Chiedi un secondo tocco', success_status: 'Messaggio dopo il tocco', tap_action: 'Azione al tocco',
         buttons: 'Pulsanti', add: 'Aggiungi pulsante', remove: 'Elimina', up: 'Sposta su', down: 'Sposta giù',
         cover: 'Riempi (ritaglia)', contain: 'Immagine intera', overlay: 'Sopra il video', below: 'Sotto il video',
-        left: 'A sinistra di Parla', right: 'A destra di Parla',
+        left: 'A sinistra di Parla', right: 'A destra di Parla', video_left: 'Sul video, a sinistra', video_right: 'Sul video, a destra',
+        labels: 'Nomi sotto i pulsanti', clock: 'Orologio sul video', standby: 'Mantieni lo stream dopo la chiusura (s)',
+        standby_help: "Audio muto appena si chiude; riaprendo entro questo tempo è immediato. 0 lo ferma subito.",
+        always_on: 'Sempre connesso (immediato, usa più banda)', card_icon: 'Icona intestazione',
         default: 'Predefinito', primary: 'Blu', success: 'Verde', warning: 'Giallo', alert: 'Rosso',
         button: 'Pulsante', yaml_hint: 'Aggiungi i pulsanti che aprono porte, cancelli o avviano script.',
         advanced: 'Avanzate', texts: 'Testi', auto: 'Automatico', text_for: 'Testo al posto di',
@@ -1199,7 +1442,12 @@ class CitofonoCardEditor extends HTMLElement {
         return [
             {name: 'entity', selector: {entity: {domain: 'camera'}}},
             {name: 'sub_entity', selector: {entity: {domain: 'camera'}}},
-            {name: 'title', selector: {text: {}}},
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'title', selector: {text: {}}},
+                    {name: 'card_icon', selector: {icon: {}}},
+                ],
+            },
             {
                 type: 'grid', name: '', schema: [
                     {name: 'fit', selector: {select: {mode: 'dropdown', options: this.options(['cover', 'contain'])}}},
@@ -1210,6 +1458,14 @@ class CitofonoCardEditor extends HTMLElement {
                 type: 'grid', name: '', schema: [
                     {name: 'talk', selector: {boolean: {}}},
                     {name: 'fullscreen_button', selector: {boolean: {}}},
+                    {name: 'labels', selector: {boolean: {}}},
+                    {name: 'clock', selector: {boolean: {}}},
+                ],
+            },
+            {
+                type: 'grid', name: '', schema: [
+                    {name: 'standby', selector: {number: {min: 0, max: 600, step: 1, mode: 'box', unit_of_measurement: 's'}}},
+                    {name: 'always_on', selector: {boolean: {}}},
                 ],
             },
             {
@@ -1270,7 +1526,7 @@ class CitofonoCardEditor extends HTMLElement {
             {
                 type: 'grid', name: '', schema: [
                     {name: 'appearance', selector: {select: {mode: 'dropdown', options: this.options(Object.keys(APPEARANCES))}}},
-                    {name: 'position', selector: {select: {mode: 'dropdown', options: this.options(['left', 'right'])}}},
+                    {name: 'position', selector: {select: {mode: 'dropdown', options: this.options(POSITIONS)}}},
                 ],
             },
             {name: 'confirm', selector: {boolean: {}}},
@@ -1340,10 +1596,15 @@ class CitofonoCardEditor extends HTMLElement {
     }
 
     updateMain(value) {
-        const next = {...this._config, ...value};
+        const {card_icon: icon, always_on: alwaysOn, ...rest} = value;
+        const next = {...this._config, ...rest};
+        if ('card_icon' in value) next.icon = icon;
+        if (alwaysOn) next.standby = 'always';
+        else if (next.standby === 'always' || next.standby === undefined) next.standby = DEFAULT_STANDBY;
         const defaults = {
             fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
             language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3,
+            labels: true, clock: true, standby: DEFAULT_STANDBY,
         };
         if (isObject(next.text)) {
             next.text = Object.fromEntries(Object.entries(next.text).filter(([, v]) => typeof v === 'string' && v.trim()));
@@ -1410,8 +1671,13 @@ class CitofonoCardEditor extends HTMLElement {
 </div>`;
         const mainData = {
             fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
-            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3, ...this._config,
+            language: 'auto', aspect_ratio: '16:9', watchdog: 20, confirm_timeout: 3, labels: true, clock: true,
+            ...this._config,
         };
+        mainData.card_icon = this._config.icon;
+        mainData.always_on = this._config.standby === 'always';
+        mainData.standby = typeof this._config.standby === 'number' ? this._config.standby : DEFAULT_STANDBY;
+        delete mainData.icon;
         root.querySelector('.main').appendChild(this.makeForm(mainData, this.mainSchema(), v => this.updateMain(v)));
         root.querySelector('h3').textContent = this.l('buttons');
         root.querySelector('.hint').textContent = this.l('yaml_hint');

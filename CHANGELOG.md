@@ -4,6 +4,13 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.2.0
+
+- **New look**, inspired by video doorbell apps: dark card, **LIVE** badge and clock on the video, spinner while connecting, round tinted buttons with their **name underneath**, a countdown ring while a button waits for the second tap, a ✓ after the action, messages as a pill over the video, optional header (`title`, `icon`).
+- Buttons can sit **on the video** with `position: video_left` / `video_right` (e.g. pan arrows).
+- **Pop-up audio**: the sound stops as soon as the pop-up closes (before, it went on for 5 seconds), and the microphone is closed at once. The stream stays connected, silent, for `standby` seconds (default 30), so reopening the pop-up is instant. `standby: always` keeps it connected all the time; `0` stops it at once.
+- New options `labels`, `clock`, `standby`, `icon`. Colour presets (`appearance`) now tint the button instead of filling it; `background`/`color` still fill it.
+
 ## 1.1.1
 
 - **Sound on at start**: when the browser or the Home Assistant app blocks sound at start, the card now turns it on at your first tap anywhere on the page (before, it stayed muted until you pressed the audio button). The audio button always shows the real state.
