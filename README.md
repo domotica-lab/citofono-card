@@ -52,7 +52,7 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 
 ### Visual editor
 
-Add the card from **Edit dashboard → Add card → Citofono Card**. Every option, including the buttons, can be set there: add, reorder and remove buttons, then pick the entity, icon, colour, side, confirm, message and tap action. Advanced settings, go2rtc options and custom texts are in collapsible sections.
+Add the card from **Edit dashboard → Add card → Citofono Card**. Every option, including the buttons, can be set there. Buttons are a compact list: tap one to edit it, or add one with *Door / gate*, *Turn left*, *Turn right* or *Other*. For each button pick **What it controls** (a switch, script, button, lock…) and the card works out the action; a custom tap action is under *More settings*. Card options are in folding sections (Look, Audio and pop-up, Second stream, Advanced, Texts).
 
 <img src="https://raw.githubusercontent.com/domotica-lab/citofono-card/main/images/editor.png" alt="Citofono Card visual editor" width="400">
 

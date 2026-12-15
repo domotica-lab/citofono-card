@@ -314,53 +314,72 @@ test('no mute button by default, full screen in the bottom-right corner', async 
     assert.equal(await page.locator('citofono-card >> .audio').isVisible(), true, 'audio_button: true shows it');
 });
 
-test('visual editor edits the buttons list', async page => {
+test('visual editor: compact button list, presets, simple "what it controls"', async page => {
     const result = await page.evaluate(() => {
         const ed = document.createElement('citofono-card-editor');
         document.body.appendChild(ed);
         const events = [];
         ed.addEventListener('config-changed', ev => events.push(ev.detail.config));
         ed.hass = window.makeHass({});
-        ed.setConfig({type: 'custom:citofono-card', entity: 'camera.citofono', buttons: ['light.ingresso']});
+        ed.setConfig({type: 'custom:citofono-card', entity: 'camera.citofono', buttons: [
+            'light.ingresso',
+            {name: 'Cancelletto', icon: 'mdi:door-open', tap_action: {action: 'perform-action', perform_action: 'switch.toggle', target: {entity_id: 'switch.a'}}},
+        ]});
         const root = ed.shadowRoot;
-        const boxes = () => root.querySelectorAll('.button-box').length;
-        const before = boxes();
-        root.querySelector('.add').click();
-        const afterAdd = boxes();
-        // Simulate ha-form of the new button.
-        const form = root.querySelectorAll('.button-box ha-form')[1];
-        form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {
-            button_entity: 'switch.cancelletto', name: 'Cancelletto', appearance: 'warning', position: 'left', confirm: true,
-            tap_action: {action: 'perform-action', perform_action: 'switch.turn_on', target: {entity_id: 'switch.cancelletto'}},
-        }}}));
+        const forms = () => root.querySelectorAll('.button-box ha-form').length;
+        const closed = forms();
+        const summary = root.querySelectorAll('.bsub')[1].textContent;
+        // Open the second button: only one form shown.
+        root.querySelectorAll('.button-head')[1].click();
+        const opened = forms();
+        const form = root.querySelector('.button-box.open ha-form');
+        const shown = form.data.control_entity;
+        // Change what it controls: the action target follows, no entity added.
+        form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, control_entity: 'switch.b'}}}));
+        const retarget = events.at(-1).buttons[1];
         // Echo from Home Assistant must not rebuild the editor.
-        const formRef = root.querySelectorAll('.button-box ha-form')[1];
+        const formRef = root.querySelector('.button-box.open ha-form');
         ed.setConfig(events.at(-1));
-        const kept = root.querySelectorAll('.button-box ha-form')[1] === formRef;
-        // Move the new button up, then delete the first one.
-        root.querySelectorAll('.button-box')[1].querySelector('[aria-label="Move up"]').click();
-        const moved = events.at(-1).buttons.map(b => b.entity);
-        root.querySelectorAll('.button-box')[1].querySelector('[aria-label="Remove"]').click();
-        const final = events.at(-1);
+        const kept = root.querySelector('.button-box.open ha-form') === formRef;
+        // Preset: door button, opened for editing.
+        root.querySelector('[data-preset="add_door"]').click();
+        const door = events.at(-1).buttons[2];
+        const openIndex = root.querySelector('.button-box.open').dataset.index;
+        const newForm = root.querySelector('.button-box.open ha-form');
+        newForm.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...newForm.data, control_entity: 'switch.cancello'}}}));
+        const doorSet = events.at(-1).buttons[2];
+        // Generic add.
+        root.querySelector('.add').click();
+        const generic = events.at(-1).buttons[3];
+        // Move the door up, then delete the first button.
+        root.querySelectorAll('.button-box')[2].querySelector('[aria-label="Move up"]').click();
+        const moved = events.at(-1).buttons.map(b => b.name || b.entity || b);
+        root.querySelectorAll('.button-box')[0].querySelector('[aria-label="Remove"]').click();
+        const final = events.at(-1).buttons.length;
         // Main form: default values are not written to YAML.
         root.querySelector('.main ha-form').dispatchEvent(new CustomEvent('value-changed', {detail: {value: {
-            ...final, controls: 'below', talk: true, fit: 'cover',
+            ...events.at(-1), controls: 'below', talk: true, fit: 'cover', live_position: 'top_center', always_on: false,
         }}}));
         const main = events.at(-1);
         ed.remove();
-        return {before, afterAdd, added: events[0].buttons, kept, moved, final, main};
+        return {closed, summary, opened, shown, retarget, kept, door, openIndex, doorSet, generic, moved, final, main};
     });
-    assert.equal(result.before, 1);
-    assert.equal(result.afterAdd, 2);
-    assert.deepEqual(result.added, [{entity: 'light.ingresso'}, {position: 'left'}]);
+    assert.equal(result.closed, 0, 'buttons start folded');
+    assert.match(result.summary, /switch\.a/);
+    assert.equal(result.opened, 1);
+    assert.equal(result.shown, 'switch.a', 'target of the action shown as what it controls');
+    assert.deepEqual(result.retarget, {name: 'Cancelletto', icon: 'mdi:door-open', position: 'left',
+        tap_action: {action: 'perform-action', perform_action: 'switch.toggle', target: {entity_id: 'switch.b'}}});
     assert.ok(result.kept, 'echoed config does not re-render');
-    assert.deepEqual(result.moved, ['switch.cancelletto', 'light.ingresso']);
-    assert.deepEqual(result.final.buttons, [{
-        position: 'left', entity: 'switch.cancelletto', name: 'Cancelletto', appearance: 'warning', confirm: true,
-        tap_action: {action: 'perform-action', perform_action: 'switch.turn_on', target: {entity_id: 'switch.cancelletto'}},
-    }]);
+    assert.deepEqual(result.door, {position: 'left', name: 'Open', icon: 'mdi:door-open', appearance: 'warning', confirm: true});
+    assert.equal(result.openIndex, '2', 'new button opened');
+    assert.equal(result.doorSet.entity, 'switch.cancello');
+    assert.deepEqual(result.generic, {position: 'left'});
+    assert.deepEqual(result.moved, ['light.ingresso', 'Open', 'Cancelletto', {position: 'left'}]);
+    assert.equal(result.final, 3);
     assert.equal(result.main.controls, 'below');
-    assert.ok(!('talk' in result.main) && !('fit' in result.main), JSON.stringify(result.main));
+    assert.equal(result.main.live_position, 'top_center');
+    assert.ok(!('talk' in result.main) && !('fit' in result.main) && !('standby' in result.main), JSON.stringify(result.main));
     // A just-added empty button does not break the card.
     await mountCard(page, {entity: 'camera.citofono', buttons: [{position: 'left'}, 'light.ingresso']});
     assert.equal(await page.evaluate(() => window.card.shadowRoot.querySelectorAll('.left .action').length), 1);
