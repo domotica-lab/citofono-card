@@ -543,11 +543,72 @@ test('texts can be overridden with text:', async page => {
     assert.equal(await page.locator('citofono-card >> .stream-label').textContent(), 'HD');
 });
 
+test('call: Talk reads Answer while ringing, hang up runs hangup_action once', async page => {
+    const states = {...STATES, 'sensor.call': {entity_id: 'sensor.call', state: 'ringing', attributes: {}}};
+    const hangup = {action: 'perform-action', perform_action: 'button.press', target: {entity_id: 'button.reject'}};
+    await mountCard(page, {entity: 'camera.citofono', call: {entity: 'sensor.call', hangup_action: hangup}}, states);
+    const label = () => page.locator('citofono-card >> .talk').getAttribute('aria-label');
+    assert.equal(await label(), 'Answer');
+    assert.ok(await page.locator('citofono-card >> .talk').evaluate(el => el.classList.contains('ringing')));
+    // The call ends by itself: back to Talk, nothing sent.
+    await page.evaluate(() => {
+        const s = structuredClone(window.card.hass.states);
+        s['sensor.call'].state = 'idle';
+        window.card.hass = window.makeHass(s);
+    });
+    assert.equal(await label(), 'Talk');
+    // Hanging up while a call is on runs hangup_action.
+    await page.evaluate(() => {
+        const s = structuredClone(window.card.hass.states);
+        s['sensor.call'].state = 'ringing';
+        window.card.hass = window.makeHass(s);
+        window.card.setTalking(true);
+        window.card.endTalk(true);
+    });
+    const actions = await page.evaluate(() => window.__actions.map(a => a.config));
+    assert.deepEqual(actions, [{entity: 'sensor.call', tap_action: hangup}]);
+    // The call ending while talking closes the microphone without sending anything.
+    await page.evaluate(() => {
+        window.__actions.length = 0;
+        window.card.setTalking(true);
+        const s = structuredClone(window.card.hass.states);
+        s['sensor.call'].state = 'idle';
+        window.card.hass = window.makeHass(s);
+    });
+    assert.equal(await page.evaluate(() => window.card.talking), false);
+    assert.equal(await page.evaluate(() => window.__actions.length), 0);
+    assert.equal(await page.locator('citofono-card >> .status').textContent(), 'Call ended');
+});
+
+test('call: visual editor writes call.entity and call.hangup_action', async page => {
+    const out = await page.evaluate(() => {
+        const ed = document.createElement('citofono-card-editor');
+        document.body.appendChild(ed);
+        const events = [];
+        ed.addEventListener('config-changed', ev => events.push(ev.detail.config));
+        ed.hass = window.makeHass({});
+        ed.setConfig({type: 'custom:citofono-card', entity: 'camera.citofono'});
+        const form = ed.shadowRoot.querySelector('.main ha-form');
+        const hangup = {action: 'perform-action', perform_action: 'button.press', target: {entity_id: 'button.reject'}};
+        form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, call_entity: 'sensor.call', hangup_action: hangup}}}));
+        const set = events.at(-1);
+        form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, call_entity: '', hangup_action: undefined}}}));
+        const cleared = events.at(-1);
+        ed.remove();
+        return {set, cleared};
+    });
+    assert.deepEqual(out.set.call, {entity: 'sensor.call', hangup_action: {action: 'perform-action', perform_action: 'button.press', target: {entity_id: 'button.reject'}}});
+    assert.ok(!('call_entity' in out.set) && !('hangup_action' in out.set), JSON.stringify(out.set));
+    assert.ok(!('call' in out.cleared), JSON.stringify(out.cleared));
+});
+
 test('invalid configuration is rejected', async page => {
     const errors = await page.evaluate(() => {
         const card = document.createElement('citofono-card');
         const bad = [{}, {entity: 'light.x'}, {entity: 'camera.x', buttons: [{entity: 'not-an-entity'}]}, {entity: 'camera.x', watchdog: -1},
-            {entity: 'camera.x', controls: 'top'}, {entity: 'camera.x', buttons: [{entity: 'light.x', appearance: 'pink'}]}];
+            {entity: 'camera.x', controls: 'top'}, {entity: 'camera.x', buttons: [{entity: 'light.x', appearance: 'pink'}]},
+            {entity: 'camera.x', call: 'sensor.x'}, {entity: 'camera.x', call: {entity: 'nope'}},
+            {entity: 'camera.x', call: {entity: 'sensor.x', hangup_action: 'button.x'}}];
         return bad.map(c => {
             try { card.setConfig(c); return null; } catch (e) { return e.message; }
         });

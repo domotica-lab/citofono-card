@@ -16,7 +16,8 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 - **Correct request signing.** The path sent to `auth/sign_path` includes the query (`entity=`, `url=`, `server=`), so Home Assistant accepts the WebSocket.
 - **20 s watchdog.** If no video frame arrives for 20 seconds (configurable), the card signs a fresh path and reconnects.
 - **Main/Sub switch** (`sub_entity` or `sub_url`). Each browser remembers the choice.
-- **Talk** button: two-way audio over WebRTC with the browser microphone. Requires HTTPS.
+- **Talk** button: two-way audio over WebRTC with the browser microphone. Requires HTTPS. The picture stays on screen while the microphone turns on and off.
+- **Intercom call** (`call:`): while the intercom rings, Talk becomes **Answer**. Hanging up also ends the call on the intercom, and the microphone closes by itself when the call ends.
 - **Full screen** button, and an optional audio on/off button.
 - Action buttons that are **active** or **disabled** depending on entity state, with an optional **double-tap confirm** that sends exactly one action.
 - English and Italian built in. Every text can be changed with `text:`.
@@ -44,7 +45,7 @@ A Lovelace card that turns a camera into an **intercom**. It shows live video, l
 1. Download `citofono-card.js` from the [latest release](https://github.com/domotica-lab/citofono-card/releases/latest).
 2. Copy it to `config/www/citofono-card.js`.
 3. Go to **Settings → Dashboards → ⋮ → Resources → Add resource**:
-   - URL: `/local/citofono-card.js?v=1.2.2` (change `v` on every update to refresh caches)
+   - URL: `/local/citofono-card.js?v=1.3.0` (change `v` on every update to refresh caches)
    - Type: **JavaScript module**
 4. Reload the browser.
 
@@ -98,6 +99,7 @@ entity: camera.citofono
 | `language` | string | HA language | Built-in texts: `en` or `it`. |
 | `text` | map | — | Overrides for any text (see below). |
 | `buttons` | list | `[]` | Action buttons (see below). |
+| `call` | map | — | Links the card to the intercom's call (see below). |
 
 ### Button options
 
@@ -129,9 +131,37 @@ The default `tap_action` depends on the entity domain:
 
 When `confirm` is set, the card's double tap replaces Home Assistant's `confirmation:` dialog, so the action is not confirmed twice.
 
+### Intercom call
+
+With `call:` the card follows the intercom's call state:
+- While the call state is ringing, the Talk button reads **Answer** and pulses green.
+- When you tap **Answer**, `answer_action` runs (if set), then the microphone turns on.
+- When you hang up with the red button, `hangup_action` runs, unless the call is already over. Closing the pop-up while talking also hangs up.
+- When the call ends by itself while you talk (the visitor leaves, someone else answers, it times out), the microphone closes and *Call ended* is shown. Nothing is sent to the intercom.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `entity` | string | — | Entity with the call state, e.g. `sensor.videocitofono_call_state`. |
+| `ringing_states` | list | `[ringing]` | States that mean the intercom is ringing. |
+| `idle_states` | list | `[idle]` | States that mean there is no call. |
+| `hangup_action` | action | — | What ends the call on the intercom, e.g. press `button.videocitofono_reject_call`. |
+| `answer_action` | action | — | Only if the intercom must be told that you answered. |
+
+```yaml
+call:
+  entity: sensor.videocitofono_call_state
+  hangup_action:
+    action: perform-action
+    perform_action: button.press
+    target:
+      entity_id: button.videocitofono_reject_call
+```
+
+Some intercoms accept *reject* only while ringing, and need a different command (*hang up*) once the call is answered. Check which states your integration shows while you talk, and which buttons it offers.
+
 ### Texts
 
-Keys for `text:` are `connecting`, `reconnecting`, `no_signal`, `error`, `talk`, `hang_up`, `talk_starting`, `talking`, `mic_denied`, `mic_https`, `mic_unavailable`, `mute`, `unmute`, `fullscreen`, `exit_fullscreen`, `main`, `sub`, `switch_stream`, `confirm`, `unavailable`, `missing_source` and `missing_dependency`.
+Keys for `text:` are `connecting`, `reconnecting`, `no_signal`, `error`, `talk`, `answer`, `hang_up`, `call_ended`, `talk_starting`, `talking`, `mic_denied`, `mic_https`, `mic_unavailable`, `mute`, `unmute`, `fullscreen`, `exit_fullscreen`, `main`, `sub`, `switch_stream`, `confirm`, `unavailable`, `missing_source` and `missing_dependency`.
 
 ```yaml
 text:
@@ -192,6 +222,8 @@ See [`examples/popup-citofono.yaml`](examples/popup-citofono.yaml): a [Bubble Ca
 | Video black when away from home | WebRTC needs a reachable go2rtc. With `mode: webrtc,mse,hls,mjpeg` the card falls back to MSE through Home Assistant. |
 | *Talk requires HTTPS* | Open Home Assistant over HTTPS (or use the mobile app) and allow the microphone. |
 | Reconnects in a loop | The camera is slow to deliver the first frame. Raise `watchdog` (e.g. `40`) or set it to `0`. |
+| Spins for a while after hanging up | Many intercoms stay busy for a moment after a talk session. The card retries after 1, 2, 4 and 8 s. If it keeps spinning, check the go2rtc log. |
+| *Hang up* does not end the call on the intercom | Hanging up only closes the microphone, unless `call.hangup_action` is set. Some intercoms ignore *reject* once a call is answered: use their *hang up* command. |
 
 ## Changelog
 
@@ -224,6 +256,8 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 - La scritta **LIVE** e l'orologio si spostano con `live_position` e `clock_position` (`top_left`, `top_center`, `top_right`, `bottom_left`, `bottom_center`, `bottom_right`, `hidden`).
 - Le frecce di rotazione possono stare sopra il video con `position: video_left` / `video_right`.
 - Ha il pulsante schermo intero in basso a destra; il pulsante audio è facoltativo.
+- Quando premi **Parla** o **Chiudi** l'immagine resta ferma sullo schermo mentre il microfono si accende o si spegne, invece di diventare nera.
+- Con `call:` segue la chiamata del citofono. Mentre suona, **Parla** diventa **Rispondi**. Quando premi **Chiudi** la chiamata viene chiusa anche sul citofono. Se chi ha suonato se ne va mentre parli, il microfono si chiude da solo.
 - I testi sono in italiano automaticamente se Home Assistant è in italiano, e si possono cambiare con `text:`.
 
 ### Requisiti
@@ -233,7 +267,7 @@ See [CHANGELOG.md](CHANGELOG.md). Releases are published automatically from it, 
 
 ### Installazione
 - **Marketplace:** premi il pulsante "Open your Home Assistant instance" qui sopra, oppure cerca *Citofono Card* nel Marketplace. Se non compare ancora, aggiungi `https://github.com/domotica-lab/citofono-card` come repository personalizzato di tipo **Dashboard**, poi **Scarica** e ricarica il browser.
-- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.2.2` di tipo *Modulo JavaScript*.
+- **Manuale:** copia `citofono-card.js` in `config/www/` e aggiungi la risorsa `/local/citofono-card.js?v=1.3.0` di tipo *Modulo JavaScript*.
 
 ### Configurazione
 Tutto si configura dalla **vista grafica**, pulsanti compresi: **Modifica dashboard → Aggiungi scheda → Citofono Card**. Puoi aggiungere, ordinare ed eliminare i pulsanti, e scegliere entità, icona, colore, lato, conferma, messaggio e azione. Le opzioni avanzate, go2rtc e i testi sono in sezioni richiudibili.
@@ -259,8 +293,24 @@ text:
   talk: Rispondi
 ```
 
+### Chiamata del citofono (`call:`)
+```yaml
+call:
+  entity: sensor.videocitofono_call_state   # stato della chiamata
+  hangup_action:                            # cosa chiude la chiamata sul citofono
+    action: perform-action
+    perform_action: button.press
+    target:
+      entity_id: button.videocitofono_reject_call
+```
+- `ringing_states` (predefinito `[ringing]`) e `idle_states` (predefinito `[idle]`) dicono quali stati significano "sta suonando" e "nessuna chiamata".
+- `answer_action` serve solo se il citofono deve sapere che hai risposto.
+- Alcuni citofoni accettano *rifiuta* solo mentre suonano. Dopo la risposta serve un altro comando (*riaggancia*). Controlla quali stati mostra l'integrazione mentre parli, e quali pulsanti ha.
+
 ### Problemi frequenti
 - **Resta su "Connessione…":** apri la console del browser e cerca i messaggi `citofono-card`. Controlla anche che la telecamera funzioni nella scheda di WebRTC Camera.
 - **Funziona per l'amministratore ma non per gli altri utenti:** da WebRTC Camera 3.7.0 `url:` e `server:` sono riservati agli amministratori. Usa `entity:`.
 - **"Per parlare serve HTTPS":** apri Home Assistant in HTTPS oppure usa l'app, e consenti l'uso del microfono.
 - **Si riconnette di continuo:** aumenta `watchdog` (per esempio `40`) oppure mettilo a `0`.
+- **Dopo aver chiuso la conversazione gira per un po':** molti citofoni restano occupati per qualche istante dopo l'audio. La card riprova dopo 1, 2, 4 e 8 secondi. Se continua, guarda il log di go2rtc.
+- **"Chiudi" non chiude la chiamata sul citofono:** senza `call.hangup_action` la card chiude solo il microfono.

@@ -12,6 +12,13 @@ cards:
     sub_entity: camera.citofono_sub
     controls: below
     standby: 30          # reopening within 30 s is instant; "always" keeps it connected
+    call:                # Talk reads "Answer" while it rings; hanging up ends the call
+      entity: sensor.citofono_call_state
+      hangup_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.citofono_reject_call
     grid_options:
       columns: full
       rows: auto
