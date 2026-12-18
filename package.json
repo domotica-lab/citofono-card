@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "check": "node --check dist/citofono-card.js",
-    "test": "node test/e2e.cjs"
+    "test": "node test/e2e.cjs && node test/call-sim.cjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"

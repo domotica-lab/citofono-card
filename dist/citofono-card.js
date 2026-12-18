@@ -7,7 +7,7 @@
  * part of this file.
  */
 
-const VERSION = '1.2.2';
+const VERSION = '1.3.0';
 const CARD_TYPE = 'citofono-card';
 
 const DEFAULT_MODE = 'webrtc,mse,hls,mjpeg';
@@ -20,6 +20,13 @@ const STATUS_HOLD_MS = 3500;
 const RETRY_DELAY_MS = 5000;
 const DONE_HOLD_MS = 1500;
 const DEFAULT_STANDBY = 30;
+// After the intercom refuses a stream (e.g. still busy with the last talk), retry soon, then less often.
+const REFUSED_RETRY_MS = 1000;
+const REFUSED_RETRY_MAX_MS = 8000;
+// VideoRTC waits 15 s before reopening a closed socket: too long for an intercom.
+const SOCKET_RETRY_MS = 5000;
+const DEFAULT_RINGING_STATES = ['ringing'];
+const DEFAULT_IDLE_STATES = ['idle'];
 const POSITIONS = ['left', 'right', 'video_left', 'video_right'];
 const CORNERS = ['top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right', 'hidden'];
 const CORNER_CLASS = {
@@ -36,6 +43,8 @@ const TEXTS = {
         hang_up: 'Hang up',
         talk_starting: 'Starting microphone…',
         talking: 'Talking',
+        answer: 'Answer',
+        call_ended: 'Call ended',
         mic_denied: 'Microphone access denied',
         mic_https: 'Talk requires HTTPS',
         mic_unavailable: 'Microphone unavailable',
@@ -62,6 +71,8 @@ const TEXTS = {
         hang_up: 'Chiudi',
         talk_starting: 'Attivo il microfono…',
         talking: 'In conversazione',
+        answer: 'Rispondi',
+        call_ended: 'Chiamata terminata',
         mic_denied: 'Accesso al microfono negato',
         mic_https: 'Per parlare serve HTTPS',
         mic_unavailable: 'Microfono non disponibile',
@@ -179,6 +190,9 @@ function normalizeConfig(input) {
         }
     }
 
+    if (config.call !== undefined && config.call !== null) config.call = normalizeCall(config.call);
+    else delete config.call;
+
     if (config.buttons !== undefined && !Array.isArray(config.buttons)) throw new Error('buttons must be a list.');
     config.buttons = (config.buttons || [])
         // A button just added in the visual editor has nothing yet: skip it.
@@ -198,6 +212,27 @@ function normalizeConfig(input) {
     config.fit = config.fit || 'cover';
     config.controls = config.controls || 'overlay';
     return config;
+}
+
+/** `call:` links the card to the intercom's call: answer, hang up, end of call. */
+function normalizeCall(input) {
+    if (!isObject(input)) throw new Error('call must be an object.');
+    const call = {...input};
+    if (call.entity !== undefined && (typeof call.entity !== 'string' || !ENTITY_RE.test(call.entity))) {
+        throw new Error('call.entity must be an entity id.');
+    }
+    for (const key of ['ringing_states', 'idle_states']) {
+        if (call[key] !== undefined && (!Array.isArray(call[key]) || call[key].some(v => typeof v !== 'string'))) {
+            throw new Error(`call.${key} must be a list of states.`);
+        }
+    }
+    for (const key of ['answer_action', 'hangup_action']) {
+        if (call[key] === undefined || call[key] === null) delete call[key];
+        else if (!isObject(call[key])) throw new Error(`call.${key} must be an action.`);
+    }
+    call.ringing_states = call.ringing_states || DEFAULT_RINGING_STATES;
+    call.idle_states = call.idle_states || DEFAULT_IDLE_STATES;
+    return call;
 }
 
 function parseAspectRatio(value) {
@@ -318,6 +353,8 @@ const TEMPLATE = `
         transition: filter .3s ease;
     }
     .frame.is-loading video { filter: blur(3px) brightness(.65); }
+    /* Talk on/off: the last picture stays sharp while the stream switches. */
+    .frame.is-switching.is-loading video { filter: none; }
     .shade {
         position: absolute; inset: 0; pointer-events: none;
         background: linear-gradient(to bottom, rgba(0,0,0,.5), transparent 26%, transparent 70%, rgba(0,0,0,.5));
@@ -460,7 +497,13 @@ const TEMPLATE = `
         border: 2px solid var(--citofono-hangup-background, #ff3b30);
         animation: ripple 1.8s ease-out infinite; pointer-events: none;
     }
-    .talk.active::after { animation-delay: .9s; }
+    .talk.active::after, .talk.ringing::after { animation-delay: .9s; }
+    .talk.ringing { --bg: var(--citofono-talk-background, #34c759); --fg: #fff; --edge: transparent; }
+    .talk.ringing::before, .talk.ringing::after {
+        content: ''; position: absolute; inset: 0; border-radius: 50%;
+        border: 2px solid var(--citofono-talk-background, #34c759);
+        animation: ripple 1.8s ease-out infinite; pointer-events: none;
+    }
     .talk.busy { --bg: rgba(245,166,35,.2); --fg: #f5a623; --edge: #f5a623; }
     .talk.insecure { opacity: .55; }
     button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 3px; }
@@ -471,7 +514,7 @@ const TEMPLATE = `
     @keyframes drop { from { opacity: 0; transform: translate(-50%, -6px); } }
     @media (prefers-reduced-motion: reduce) {
         .action, video { transition: none; }
-        .dot, .talk.active::before, .talk.active::after, .status { animation: none; }
+        .dot, .talk.active::before, .talk.active::after, .talk.ringing::before, .talk.ringing::after, .status { animation: none; }
     }
     @container (max-width: 400px) {
         .controls { --citofono-button-size: 52px; --citofono-gap: 4px; padding-left: 4px; padding-right: 4px; }
@@ -554,6 +597,11 @@ function defineCard(Base) {
             this.soundWanted = true;
             this.gestureArmed = false;
             this.onFullscreenChange = () => this.updateTools();
+            this.callState = undefined;
+            this.frozen = false;
+            this.refusedTID = 0;
+            this.refusals = 0;
+            this.RECONNECT_TIMEOUT = SOCKET_RETRY_MS;
         }
 
         /* ---------- Lovelace API ---------- */
@@ -574,6 +622,7 @@ function defineCard(Base) {
                 .some(k => prev[k] !== config[k]);
             this.config = config;
             this.texts = null;
+            if (prev?.call?.entity !== config.call?.entity) this.callState = undefined;
             if (!prev || prev.muted !== config.muted) this.soundWanted = !config.muted;
             if (sourceChanged) {
                 this.variant = this.hasSub() && storageGet(this.variantKey()) === 'sub' ? 'sub' : 'main';
@@ -589,6 +638,7 @@ function defineCard(Base) {
             this._hass = hass;
             if (!this.shadowRoot) return;
             this.updateButtons();
+            this.updateCall();
             this.updatePoster();
             if (first) {
                 this.texts = null;
@@ -758,8 +808,10 @@ function defineCard(Base) {
         onHidden() {
             this.applySound(); // silent at once
             if (this.talking) {
-                // Never keep the microphone open on a card that is not shown.
+                // Never keep the microphone open on a card that is not shown:
+                // closing the pop-up while talking ends the call.
                 this.setTalking(false);
+                this.runHangup();
                 this.stopStream();
                 return;
             }
@@ -778,6 +830,7 @@ function defineCard(Base) {
         stopStream() {
             this.clearTimers();
             this.ondisconnect();
+            this.unfreeze();
             this.setStatus('');
         }
 
@@ -866,8 +919,15 @@ function defineCard(Base) {
             this.onmessage.citofono = msg => {
                 if (msg.type === 'error') {
                     console.warn(`[${CARD_TYPE}] stream error`, msg.value);
-                    // Details (which may include internal URLs and tokens) only go to the console.
-                    if (!this.playingSince) this.setStatus(this.t('error'), STATUS_HOLD_MS);
+                    if (this.playingSince) return;
+                    if (String(msg.value).startsWith('webrtc')) {
+                        // VideoRTC closes the refused peer connection but keeps waiting on it.
+                        // The intercom is often still busy with the last talk: retry soon.
+                        this.retryRefused();
+                    } else {
+                        // Details (which may include internal URLs and tokens) only go to the console.
+                        this.setStatus(this.t('error'), STATUS_HOLD_MS);
+                    }
                 }
             };
             return modes;
@@ -905,9 +965,22 @@ function defineCard(Base) {
             return offer;
         }
 
+        retryRefused() {
+            if (this.refusedTID) return;
+            const delay = Math.min(REFUSED_RETRY_MS * 2 ** this.refusals, REFUSED_RETRY_MAX_MS);
+            this.refusals++;
+            this.setStatus(this.talking ? this.t('talk_starting') : this.t('reconnecting'));
+            this.refusedTID = setTimeout(() => {
+                this.refusedTID = 0;
+                if (!this.playingSince) this.reconnect('');
+            }, delay);
+        }
+
         onPlaying() {
             this.markProgress();
             if (!this.playingSince) this.playingSince = Date.now();
+            this.refusals = 0;
+            this.unfreeze();
             this.talkBusy = false;
             this.setStatus(this.talking ? this.t('talking') : '');
             this.updateTalk();
@@ -1027,6 +1100,8 @@ function defineCard(Base) {
         clearTimers() {
             clearTimeout(this.retryTID);
             this.retryTID = 0;
+            clearTimeout(this.refusedTID);
+            this.refusedTID = 0;
             if (this.reconnectTID) {
                 clearTimeout(this.reconnectTID);
                 this.reconnectTID = 0;
@@ -1073,19 +1148,98 @@ function defineCard(Base) {
         toggleTalk() {
             if (!this.config?.talk || Date.now() < this.talkCooldown) return;
             this.talkCooldown = Date.now() + TALK_COOLDOWN_MS;
-            if (!this.talking && !this.canTalk()) {
+            if (this.talking) {
+                this.endTalk(true);
+                return;
+            }
+            if (!this.canTalk()) {
                 this.setStatus(window.isSecureContext ? this.t('mic_unavailable') : this.t('mic_https'), STATUS_HOLD_MS);
                 return;
             }
-            const talking = !this.talking;
-            this.setTalking(talking);
-            if (talking) {
-                this.talkBusy = true;
-                this.video.muted = false;
-            }
+            const answer = this.config.call?.answer_action;
+            if (answer && !this.callIdle()) this.runAction(answer, this.config.call.entity);
+            this.setTalking(true);
+            this.talkBusy = true;
+            this.video.muted = false;
             this.updateTalk();
             this.updateTools();
-            this.reconnect(talking ? this.t('talk_starting') : '');
+            this.switchStream(this.t('talk_starting'));
+        }
+
+        /** Stop talking. `byUser`: the user hung up, so the intercom's call is ended too. */
+        endTalk(byUser) {
+            this.setTalking(false);
+            if (byUser) this.runHangup();
+            this.updateTools();
+            this.switchStream('');
+        }
+
+        runHangup() {
+            const hangup = this.config?.call?.hangup_action;
+            if (hangup && !this.callIdle()) this.runAction(hangup, this.config.call.entity);
+        }
+
+        /**
+         * Talking needs a new WebRTC session (with the microphone). Keep the last
+         * picture on screen, sharp, until the new stream plays.
+         */
+        switchStream(status) {
+            this.freezeFrame();
+            this.refusals = 0;
+            this.reconnect('');
+            this.setStatus(status);
+        }
+
+        freezeFrame() {
+            const video = this.video;
+            if (!video || !this.playingSince || !video.videoWidth) return;
+            try {
+                const canvas = document.createElement('canvas');
+                const scale = Math.min(1, 1280 / video.videoWidth);
+                canvas.width = Math.round(video.videoWidth * scale);
+                canvas.height = Math.round(video.videoHeight * scale);
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                video.poster = canvas.toDataURL('image/jpeg', 0.85);
+                this.frozen = true;
+                this.$('.frame').classList.add('is-switching');
+            } catch (e) {
+                // No picture to keep: the camera snapshot is shown instead.
+            }
+        }
+
+        unfreeze() {
+            if (!this.frozen) return;
+            this.frozen = false;
+            this.$('.frame').classList.remove('is-switching');
+        }
+
+        /* ---------- Intercom call ---------- */
+
+        callIdle() {
+            const call = this.config?.call;
+            if (!call?.entity) return false; // unknown: assume there is a call
+            const state = this.callState;
+            return !state || UNAVAILABLE_STATES.includes(state) || call.idle_states.includes(state);
+        }
+
+        ringing() {
+            const call = this.config?.call;
+            return !!call?.entity && call.ringing_states.includes(this.callState);
+        }
+
+        /** Follow the intercom's call: when it ends while talking, close the microphone. */
+        updateCall() {
+            const call = this.config?.call;
+            if (!call?.entity) return;
+            const prev = this.callState;
+            const state = this._hass?.states?.[call.entity]?.state;
+            if (state === prev) return;
+            this.callState = state;
+            if (this.talking && prev !== undefined && call.idle_states.includes(state)) {
+                this.endTalk(false);
+                this.setStatus(this.t('call_ended'), STATUS_HOLD_MS, true);
+            }
+            this.updateTalk();
         }
 
         setTalking(value) {
@@ -1111,15 +1265,18 @@ function defineCard(Base) {
             const btn = this.$('.talk');
             btn.hidden = !this.config.talk;
             this.$('.talk-item').hidden = !this.config.talk;
+            const ringing = !this.talking && this.ringing();
             btn.classList.toggle('active', this.talking);
+            btn.classList.toggle('ringing', ringing && this.canTalk());
             btn.classList.toggle('busy', this.talkBusy);
             btn.classList.toggle('insecure', !this.canTalk());
-            const label = this.talking ? this.t('hang_up') : this.canTalk() ? this.t('talk') : this.t('mic_https');
+            const idleLabel = ringing ? this.t('answer') : this.t('talk');
+            const label = this.talking ? this.t('hang_up') : this.canTalk() ? idleLabel : this.t('mic_https');
             btn.title = label;
             btn.setAttribute('aria-label', label);
             btn.setAttribute('aria-pressed', String(this.talking));
-            btn.firstElementChild.setAttribute('icon', this.talking ? 'mdi:phone-hangup' : 'mdi:microphone');
-            this.$('.talk-label').textContent = this.talking ? this.t('hang_up') : this.t('talk');
+            btn.firstElementChild.setAttribute('icon', this.talking ? 'mdi:phone-hangup' : ringing ? 'mdi:phone' : 'mdi:microphone');
+            this.$('.talk-label').textContent = this.talking ? this.t('hang_up') : idleLabel;
         }
 
         /* ---------- Tools: audio, fullscreen, stream ---------- */
@@ -1186,7 +1343,7 @@ function defineCard(Base) {
         }
 
         updatePoster() {
-            if (!this.video || !this._hass || !this.config || this.playingSince) return;
+            if (!this.video || !this._hass || !this.config || this.playingSince || this.frozen) return;
             const id = this.config.poster_entity || (this.variant === 'sub' ? this.config.sub_entity : null) || this.config.entity;
             const picture = id && this._hass.states?.[id]?.attributes?.entity_picture;
             const url = picture ? this._hass.hassUrl(picture) : '';
@@ -1214,6 +1371,7 @@ function defineCard(Base) {
             this.updateLive();
             if (this.video) this.applySound();
             this.renderButtons();
+            this.updateCall();
             this.updateTalk();
             this.updateTools();
             this.updatePoster();
@@ -1349,12 +1507,16 @@ function defineCard(Base) {
         }
 
         fireAction(cfg) {
+            this.runAction(cfg.tap_action, cfg.entity);
+        }
+
+        runAction(action, entity) {
             // The card's own double tap replaces Home Assistant's confirmation dialog.
-            const {confirmation, ...tapAction} = cfg.tap_action;
+            const {confirmation, ...tapAction} = action;
             this.dispatchEvent(new CustomEvent('hass-action', {
                 bubbles: true,
                 composed: true,
-                detail: {action: 'tap', config: {entity: cfg.entity, tap_action: tapAction}},
+                detail: {action: 'tap', config: {entity, tap_action: tapAction}},
             }));
         }
     };
@@ -1403,6 +1565,11 @@ const EDITOR_LABELS = {
         left: 'Below, left', right: 'Below, right', video_left: 'On the video, left', video_right: 'On the video, right',
         default: 'Grey', primary: 'Blue', success: 'Green', warning: 'Yellow', alert: 'Red',
         up: 'Move up', down: 'Move down', remove: 'Remove', with_confirm: 'second tap', no_action: 'nothing to control yet',
+        call_section: 'Intercom call', call_entity: 'Call state',
+        call_entity_help: 'E.g. sensor.…_call_state. While it rings, Talk becomes Answer; when the call ends, the microphone closes.',
+        hangup_action: 'When you hang up', hangup_action_help: 'Ends the call on the intercom, e.g. press button.…_reject_call or …_hangup.',
+        answer_action: 'When you answer', answer_action_help: 'Only if the intercom must be told that you answered.',
+        answer_text: 'Answer', call_ended_text: 'Call ended',
         talk_text: 'Talk', hang_up: 'Hang up', talking: 'While talking', confirm_text: 'Second tap', connecting: 'Connecting', no_signal: 'No video', main: 'Main', sub: 'Sub',
     },
     it: {
@@ -1436,6 +1603,11 @@ const EDITOR_LABELS = {
         left: 'Sotto, a sinistra', right: 'Sotto, a destra', video_left: 'Sul video, a sinistra', video_right: 'Sul video, a destra',
         default: 'Grigio', primary: 'Blu', success: 'Verde', warning: 'Giallo', alert: 'Rosso',
         up: 'Sposta su', down: 'Sposta giù', remove: 'Elimina', with_confirm: 'doppio tocco', no_action: 'non comanda ancora nulla',
+        call_section: 'Chiamata del citofono', call_entity: 'Stato della chiamata',
+        call_entity_help: 'Es. sensor.…_call_state. Mentre suona, Parla diventa Rispondi; quando la chiamata finisce, il microfono si chiude.',
+        hangup_action: 'Quando chiudi', hangup_action_help: 'Chiude la chiamata sul citofono, es. premi button.…_reject_call o …_hangup.',
+        answer_action: 'Quando rispondi', answer_action_help: 'Solo se il citofono deve sapere che hai risposto.',
+        answer_text: 'Rispondi', call_ended_text: 'Chiamata terminata',
         talk_text: 'Parla', hang_up: 'Chiudi', talking: 'Durante la conversazione', confirm_text: 'Secondo tocco', connecting: 'Connessione', no_signal: 'Nessun video', main: 'Main', sub: 'Sub',
     },
 };
@@ -1443,7 +1615,7 @@ const EDITOR_LABELS = {
 const COMMON_STATES = ['on', 'off', 'open', 'opening', 'closed', 'closing', 'locked', 'unlocked', 'unlocking', 'jammed', 'playing', 'idle'];
 
 // Text keys shown in the editor, and the editor label of each.
-const EDITOR_TEXTS = {talk: 'talk_text', hang_up: 'hang_up', talking: 'talking', confirm: 'confirm_text', connecting: 'connecting', no_signal: 'no_signal', main: 'main', sub: 'sub'};
+const EDITOR_TEXTS = {talk: 'talk_text', answer: 'answer_text', hang_up: 'hang_up', call_ended: 'call_ended_text', talking: 'talking', confirm: 'confirm_text', connecting: 'connecting', no_signal: 'no_signal', main: 'main', sub: 'sub'};
 
 const MAIN_DEFAULTS = {
     fit: 'cover', controls: 'overlay', talk: true, fullscreen_button: true, audio_button: false, muted: false,
@@ -1516,6 +1688,11 @@ class CitofonoCardEditor extends HTMLElement {
                 {name: 'talk', selector: {boolean: {}}},
                 {name: 'fullscreen_button', selector: {boolean: {}}},
             ),
+            this.section(this.l('call_section'), 'mdi:phone-ring', [
+                {name: 'call_entity', selector: {entity: {}}},
+                {name: 'hangup_action', selector: {ui_action: {}}},
+                {name: 'answer_action', selector: {ui_action: {}}},
+            ]),
             this.section(this.l('look'), 'mdi:palette-outline', [
                 this.grid({name: 'controls', selector: this.select(['below', 'overlay'])}, {name: 'fit', selector: this.select(['cover', 'contain'])}),
                 this.grid({name: 'live_position', selector: this.select(CORNERS)}, {name: 'clock_position', selector: this.select(CORNERS)}),
@@ -1658,9 +1835,14 @@ class CitofonoCardEditor extends HTMLElement {
     }
 
     updateMain(value) {
-        const {card_icon: icon, always_on: alwaysOn, ...rest} = value;
+        const {card_icon: icon, always_on: alwaysOn, call_entity: callEntity, hangup_action: hangup, answer_action: answer, ...rest} = value;
         const next = {...this._config, ...rest};
         if ('card_icon' in value) next.icon = icon;
+        const call = {...(isObject(this._config.call) ? this._config.call : {}), entity: callEntity, hangup_action: hangup, answer_action: answer};
+        for (const [k, v] of Object.entries(call)) {
+            if (v === '' || v === undefined || v === null || (isObject(v) && (!Object.keys(v).length || v.action === 'none'))) delete call[k];
+        }
+        next.call = call;
         if (next.clock_position && next.clock_position !== 'hidden') delete next.clock;
         if (alwaysOn) next.standby = 'always';
         else if (next.standby === 'always' || next.standby === undefined) next.standby = DEFAULT_STANDBY;
@@ -1774,6 +1956,11 @@ class CitofonoCardEditor extends HTMLElement {
         const mainData = {...MAIN_DEFAULTS, ...this._config};
         if (this._config.clock === false && !this._config.clock_position) mainData.clock_position = 'hidden';
         mainData.card_icon = this._config.icon;
+        const call = isObject(this._config.call) ? this._config.call : {};
+        mainData.call_entity = call.entity;
+        mainData.hangup_action = call.hangup_action;
+        mainData.answer_action = call.answer_action;
+        delete mainData.call;
         mainData.always_on = this._config.standby === 'always';
         mainData.standby = typeof this._config.standby === 'number' ? this._config.standby : DEFAULT_STANDBY;
         delete mainData.icon;

@@ -4,6 +4,15 @@ Each `## X.Y.Z` section becomes the notes of the GitHub release with the same
 version. A release is created automatically when `VERSION` in
 `dist/citofono-card.js` is bumped and pushed to `main`.
 
+## 1.3.0
+
+- **Intercom call** (`call:`), also in the visual editor. While the intercom rings, Talk becomes **Answer** and pulses green. Hanging up runs `hangup_action`, which ends the call on the intercom too. Closing the pop-up while talking hangs up as well. When the call ends by itself while you talk, the microphone closes and *Call ended* is shown. Optional `answer_action`.
+- **No more black video when you tap Talk or Hang up.** The last picture stays on screen, sharp, until the new stream plays.
+- **No more endless spinner after hanging up.** When the intercom refuses the stream because it is still busy with the last talk, the card retries after 1, 2, 4 and 8 s. Before, it waited for the 20 s watchdog, and could start over if the intercom was still busy. A closed socket is also reopened after 5 s instead of 15 s.
+- After hanging up, the *Talking* message no longer stays on screen.
+- New texts: `answer`, `call_ended`.
+- `test/call-sim.cjs`: simulated intercom calls with real WebRTC, a fake microphone and a fake intercom.
+
 ## 1.2.2
 
 - LIVE badge and clock can also be centred: `top_center`, `bottom_center`. With LIVE at the top centre, messages show just below it.
